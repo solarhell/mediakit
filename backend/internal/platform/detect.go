@@ -87,7 +87,7 @@ var Registry = []Spec{
 	},
 	{
 		ID:            "generic",
-		DisplayName:   "Generic (yt-dlp)",
+		DisplayName:   "More Platforms",
 		DefaultRegion: "overseas",
 		PreferProxy:   true,
 		SupportsAudio: true,

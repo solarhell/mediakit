@@ -15,33 +15,43 @@ const HISTORY_KEY = "mediakit_history_v1";
 
 const I18N = {
   zh: {
-    subtitle: "多平台无水印媒体解析与下载 · ConnectRPC + Edge Proxy",
-    placeholder: "粘贴 B站、抖音、小红书、YouTube、TikTok、X 链接或分享文案...",
+    eyebrow: "免费 · 免登录 · 无水印",
+    headline: "全平台高清视频与图集下载",
+    subtitle: "粘贴链接或分享文案，秒级解析原画视频、音频与高清图片，打开即用。",
+    placeholder: "粘贴 B站、抖音、小红书、YouTube、TikTok、X 等链接或分享文案...",
     paste: "粘贴",
     clear: "清空",
-    parse: "解析",
+    parse: "立即解析",
     parsing: "解析中...",
     download: "下载",
     copy: "复制链接",
     copied: "已复制",
     preview: "在线预览",
     hidePreview: "收起预览",
-    gallery: "图片画廊",
+    gallery: "高清图集",
     openAll: "打开全部图片",
     history: "最近解析",
     clearHistory: "清空历史",
     supported: "支持平台",
-    duration: "时长"
+    duration: "时长",
+    morePlatforms: "更多站点",
+    features: [
+      { title: "无水印原画", desc: "自动提取高清无水印视频、原声音乐与无损图集" },
+      { title: "即贴即下", desc: "支持直接粘贴 App 分享口令，无需注册登录或安装插件" },
+      { title: "多端通用", desc: "手机与电脑浏览器均可在线预览播放、一键保存" }
+    ]
   },
   en: {
-    subtitle: "Multi-platform watermark-free media parser & downloader · ConnectRPC + Edge Proxy",
-    placeholder: "Paste Bilibili, Douyin, Xiaohongshu, YouTube, TikTok, or X link...",
+    eyebrow: "Free · No Login · Watermark-Free",
+    headline: "Download HD Videos, Audio & Galleries",
+    subtitle: "Paste any link or share text to save original-quality media in seconds.",
+    placeholder: "Paste a link from Bilibili, Douyin, Xiaohongshu, YouTube, TikTok, X...",
     paste: "Paste",
     clear: "Clear",
     parse: "Parse",
     parsing: "Parsing...",
     download: "Download",
-    copy: "Copy URL",
+    copy: "Copy Link",
     copied: "Copied",
     preview: "Preview",
     hidePreview: "Hide Preview",
@@ -50,7 +60,13 @@ const I18N = {
     history: "Recent",
     clearHistory: "Clear",
     supported: "Supported Platforms",
-    duration: "Duration"
+    duration: "Duration",
+    morePlatforms: "More Sites",
+    features: [
+      { title: "Original Quality", desc: "Save watermark-free HD videos, audio tracks, and full galleries" },
+      { title: "Paste & Go", desc: "Works with raw URLs or share copy — no account or extension required" },
+      { title: "Every Device", desc: "Preview and download smoothly on desktop and mobile browsers" }
+    ]
   }
 } as const;
 
@@ -184,7 +200,8 @@ export function App() {
       </nav>
 
       <header className="hero">
-        <h1>MediaKit</h1>
+        <span className="eyebrow">{t.eyebrow}</span>
+        <h1>{t.headline}</h1>
         <p>{t.subtitle}</p>
       </header>
 
@@ -216,7 +233,7 @@ export function App() {
         <div className="platform-bar" aria-label={t.supported}>
           {platforms.map((p) => (
             <span key={p.id} className="chip">
-              {p.displayName}
+              {p.id === "generic" ? t.morePlatforms : p.displayName}
             </span>
           ))}
         </div>
@@ -233,7 +250,6 @@ export function App() {
             <div className="info">
               <div className="badges">
                 <span className="badge">{result.platform}</span>
-                {result.resolvedBy && <span className="badge muted">{result.resolvedBy}</span>}
                 {formatDuration(result.durationSeconds) && (
                   <span className="badge muted">
                     {t.duration} {formatDuration(result.durationSeconds)}
@@ -339,6 +355,17 @@ export function App() {
               </div>
             </div>
           )}
+        </section>
+      )}
+
+      {!result && (
+        <section className="features">
+          {t.features.map((f) => (
+            <div key={f.title} className="feature-card">
+              <h3>{f.title}</h3>
+              <p>{f.desc}</p>
+            </div>
+          ))}
         </section>
       )}
 
