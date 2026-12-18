@@ -1,0 +1,126 @@
+package parsers
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
+)
+
+type stubFetcher struct {
+	handler func(req FetchRequest) (*FetchResponse, error)
+}
+
+func (s stubFetcher) Fetch(_ context.Context, req FetchRequest) (*FetchResponse, error) {
+	return s.handler(req)
+}
+
+func TestParseBilibili(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		switch {
+		case strings.Contains(req.URL, "/x/web-interface/view"):
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body: []byte(`{
+					"code": 0,
+					"data": {
+						"bvid": "BV1xx411c7mD",
+						"title": "Test Bilibili Video",
+						"pic": "http://i0.hdslb.com/cover.jpg",
+						"duration": 120,
+						"cid": 99999,
+						"owner": {"name": "UP主"},
+						"pages": [{"cid": 99999, "page": 1, "part": "P1", "duration": 120}]
+					}
+				}`),
+			}, nil
+		case strings.Contains(req.URL, "/x/player/playurl"):
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body: []byte(`{
+					"code": 0,
+					"data": {
+						"quality": 80,
+						"durl": [{"url": "https://upos.bilivideo.com/demo.mp4", "size": 10485760}]
+					}
+				}`),
+			}, nil
+		default:
+			t.Fatalf("unexpected url: %s", req.URL)
+			return nil, nil
+		}
+	}}
+
+	got, err := Parse(context.Background(), "bilibili", "https://www.bilibili.com/video/BV1xx411c7mD/", fetcher)
+	if err != nil {
+		t.Fatalf("Parse bilibili failed: %v", err)
+	}
+	if got.Title != "Test Bilibili Video" || got.CoverURL != "https://i0.hdslb.com/cover.jpg" {
+		t.Fatalf("unexpected metadata: %+v", got)
+	}
+	if len(got.Assets) != 1 || got.Assets[0].Label != "1080p" || !got.Assets[0].PreferProxy {
+		t.Fatalf("unexpected assets: %+v", got.Assets)
+	}
+}
+
+func TestParseDouyin(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		if strings.Contains(req.URL, "v.douyin.com") {
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   "https://www.douyin.com/video/7300000000000000001",
+			}, nil
+		}
+		html := `<html><script>window._ROUTER_DATA = {"loaderData":{"video_(id)/page":{"videoInfoRes":{"item_list":[{"desc":"抖音测试视频","duration":15000,"author":{"nickname":"创作者"},"video":{"play_addr":{"uri":"v0200fg10000demo","url_list":["https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v0200fg10000demo"]},"cover":{"url_list":["https://p3.douyinpic.com/cover.jpg"]}},"music":{"play_url":{"url_list":["https://sf3.douyin.com/bgm.mp3"]}}}]}}}}</script></html>`
+		return &FetchResponse{
+			StatusCode: 200,
+			FinalURL:   req.URL,
+			Body:       []byte(html),
+		}, nil
+	}}
+
+	got, err := Parse(context.Background(), "douyin", "https://v.douyin.com/iTest123/", fetcher)
+	if err != nil {
+		t.Fatalf("Parse douyin failed: %v", err)
+	}
+	if got.Platform != "douyin" || got.Title != "抖音测试视频" || got.DurationSeconds != 15 {
+		t.Fatalf("unexpected douyin metadata: %+v", got)
+	}
+	if len(got.Assets) != 2 || !strings.Contains(got.Assets[0].DirectURL, "/play/") {
+		t.Fatalf("expected watermark-free /play/ video + bgm audio, got %+v", got.Assets)
+	}
+}
+
+func TestParseXiaohongshuImageAndVideo(t *testing.T) {
+	imgHTML := `<html><script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"n1":{"note":{"noteId":"n1","type":"normal","title":"图文笔记","desc":"正文","extra":undefined,"user":{"nickname":"博主"},"imageList":[{"urlDefault":"http://sns-webpic.xhscdn.com/1.webp"},{"urlDefault":"http://sns-webpic.xhscdn.com/2.webp"}]}}}}}</script></html>`
+	imgFetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		if req.TLSProfile != "safari_ios" {
+			t.Fatalf("expected safari_ios tls profile for xhs, got %s", req.TLSProfile)
+		}
+		return &FetchResponse{StatusCode: 200, FinalURL: req.URL, Body: []byte(imgHTML)}, nil
+	}}
+
+	gotImg, err := Parse(context.Background(), "xiaohongshu", "https://www.xiaohongshu.com/explore/n1", imgFetcher)
+	if err != nil {
+		t.Fatalf("Parse xhs image failed: %v", err)
+	}
+	if gotImg.Kind != mediakitv1.MediaKind_MEDIA_KIND_IMAGE_GALLERY || len(gotImg.Assets) != 2 {
+		t.Fatalf("expected 2 image assets, got %+v", gotImg)
+	}
+
+	vidHTML := `<html><script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"n2":{"note":{"noteId":"n2","type":"video","title":"视频笔记","user":{"nickname":"博主"},"imageList":[{"urlDefault":"http://sns-webpic.xhscdn.com/c.webp"}],"video":{"capa":{"duration":42},"media":{"stream":{"h264":[{"masterUrl":"http://sns-video.xhscdn.com/v.mp4","height":1080}]}}}}}}}}</script></html>`
+	vidFetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{StatusCode: 200, FinalURL: req.URL, Body: []byte(vidHTML)}, nil
+	}}
+
+	gotVid, err := Parse(context.Background(), "xiaohongshu", "https://www.xiaohongshu.com/explore/n2", vidFetcher)
+	if err != nil {
+		t.Fatalf("Parse xhs video failed: %v", err)
+	}
+	if gotVid.Kind != mediakitv1.MediaKind_MEDIA_KIND_VIDEO || len(gotVid.Assets) != 1 || gotVid.Assets[0].DirectURL != "https://sns-video.xhscdn.com/v.mp4" {
+		t.Fatalf("unexpected xhs video: %+v", gotVid)
+	}
+}

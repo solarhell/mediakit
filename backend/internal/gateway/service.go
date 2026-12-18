@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
+	"github.com/solarhell/mediakit/backend/internal/parsers"
 	"github.com/solarhell/mediakit/backend/internal/platform"
 	"github.com/solarhell/mediakit/backend/internal/token"
 )
@@ -56,6 +57,15 @@ func (s *Service) Parse(
 	}
 
 	spec := platform.Detect(extractedURL)
+
+	// 1. Try native Go parser first via regional NodeService.ProxyFetch (fast + residential IP + tls-client).
+	if nativeMedia, resolvedBy, err := s.parseNativeWithFallback(ctx, spec, extractedURL); err == nil {
+		return s.buildNativeResponse(nativeMedia, resolvedBy), nil
+	} else if !errors.Is(err, parsers.ErrNoNativeParser) {
+		s.logger.Warn("native parser failed, falling back to yt-dlp", "platform", spec.ID, "error", err)
+	}
+
+	// 2. Fallback to yt-dlp across regional nodes.
 	dlpResp, resolvedBy, err := s.extractWithFallback(ctx, spec, extractedURL, req.Msg.GetPreferredQuality())
 	if err != nil {
 		return nil, err
@@ -107,6 +117,160 @@ func (s *Service) ListPlatforms(
 	})
 	resp.Header().Set("Cache-Control", "public, max-age=3600")
 	return resp, nil
+}
+
+func (s *Service) parseNativeWithFallback(
+	ctx context.Context,
+	spec platform.Spec,
+	targetURL string,
+) (*parsers.ParsedMedia, string, error) {
+	candidates := s.orderNodesForRegion(spec.DefaultRegion)
+	var lastErr error
+
+	for _, n := range candidates {
+		fetcher := remoteNodeFetcher{node: n}
+		media, err := parsers.Parse(ctx, spec.ID, targetURL, fetcher)
+		if err == nil {
+			return media, "native:" + n.Name, nil
+		}
+		if errors.Is(err, parsers.ErrNoNativeParser) {
+			return nil, "", err
+		}
+		s.logger.Warn("native parse on remote node failed", "node", n.Name, "platform", spec.ID, "error", err)
+		lastErr = err
+	}
+
+	if s.cfg.LocalNode != nil {
+		fetcher := localNodeFetcher{handler: s.cfg.LocalNode}
+		media, err := parsers.Parse(ctx, spec.ID, targetURL, fetcher)
+		if err == nil {
+			return media, "native:local", nil
+		}
+		if errors.Is(err, parsers.ErrNoNativeParser) {
+			return nil, "", err
+		}
+		lastErr = err
+	}
+
+	if lastErr == nil {
+		return nil, "", parsers.ErrNoNativeParser
+	}
+	return nil, "", lastErr
+}
+
+func (s *Service) buildNativeResponse(media *parsers.ParsedMedia, resolvedBy string) *connect.Response[mediakitv1.ParseResponse] {
+	coverURL := media.CoverURL
+	if coverURL != "" && s.cfg.Signer != nil && s.cfg.ProxyBaseURL != "" {
+		if signed, err := s.cfg.Signer.BuildProxyURL(s.cfg.ProxyBaseURL, token.Payload{
+			URL:     coverURL,
+			Headers: media.CoverHeaders,
+			Kind:    token.KindImage,
+		}); err == nil {
+			coverURL = signed
+		}
+	}
+
+	assets := make([]*mediakitv1.MediaAsset, 0, len(media.Assets))
+	for _, a := range media.Assets {
+		kind := token.KindStream
+		if a.IsImage {
+			kind = token.KindImage
+		} else if a.IsHLS {
+			kind = token.KindHLS
+		}
+		ext := a.Extension
+		if ext == "" {
+			ext = "mp4"
+		}
+		filename := sanitizeFilename(media.Title) + "." + ext
+
+		var proxyURL string
+		if s.cfg.Signer != nil && s.cfg.ProxyBaseURL != "" {
+			if signed, err := s.cfg.Signer.BuildProxyURL(s.cfg.ProxyBaseURL, token.Payload{
+				URL:      a.DirectURL,
+				Headers:  a.Headers,
+				Filename: filename,
+				Kind:     kind,
+			}); err == nil {
+				proxyURL = signed
+			}
+		}
+
+		assets = append(assets, &mediakitv1.MediaAsset{
+			Id:          a.ID,
+			Label:       a.Label,
+			MimeType:    a.MimeType,
+			Extension:   ext,
+			SizeBytes:   a.SizeBytes,
+			DirectUrl:   a.DirectURL,
+			ProxyUrl:    proxyURL,
+			PreferProxy: a.PreferProxy,
+		})
+	}
+
+	resp := connect.NewResponse(&mediakitv1.ParseResponse{
+		Platform:        media.Platform,
+		NormalizedUrl:   media.NormalizedURL,
+		Title:           media.Title,
+		Author:          media.Author,
+		CoverUrl:        coverURL,
+		DurationSeconds: media.DurationSeconds,
+		Kind:            media.Kind,
+		Assets:          assets,
+		ResolvedBy:      resolvedBy,
+	})
+	resp.Header().Set("Cache-Control", "public, s-maxage=600, stale-while-revalidate=3600")
+	return resp
+}
+
+type remoteNodeFetcher struct {
+	node RegionalNode
+}
+
+func (f remoteNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (*parsers.FetchResponse, error) {
+	rpcReq := connect.NewRequest(&mediakitv1.ProxyFetchRequest{
+		Url:             req.URL,
+		Method:          req.Method,
+		Headers:         req.Headers,
+		FollowRedirects: req.FollowRedirects,
+		TlsProfile:      req.TLSProfile,
+	})
+	if f.node.Token != "" {
+		rpcReq.Header().Set("Authorization", "Bearer "+f.node.Token)
+	}
+	res, err := f.node.Client.ProxyFetch(ctx, rpcReq)
+	if err != nil {
+		return nil, err
+	}
+	return &parsers.FetchResponse{
+		StatusCode: int(res.Msg.GetStatusCode()),
+		FinalURL:   res.Msg.GetFinalUrl(),
+		Headers:    res.Msg.GetHeaders(),
+		Body:       res.Msg.GetBody(),
+	}, nil
+}
+
+type localNodeFetcher struct {
+	handler mediakitv1connect.NodeServiceHandler
+}
+
+func (f localNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (*parsers.FetchResponse, error) {
+	res, err := f.handler.ProxyFetch(ctx, connect.NewRequest(&mediakitv1.ProxyFetchRequest{
+		Url:             req.URL,
+		Method:          req.Method,
+		Headers:         req.Headers,
+		FollowRedirects: req.FollowRedirects,
+		TlsProfile:      req.TLSProfile,
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return &parsers.FetchResponse{
+		StatusCode: int(res.Msg.GetStatusCode()),
+		FinalURL:   res.Msg.GetFinalUrl(),
+		Headers:    res.Msg.GetHeaders(),
+		Body:       res.Msg.GetBody(),
+	}, nil
 }
 
 func (s *Service) extractWithFallback(

@@ -1,0 +1,259 @@
+package parsers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
+)
+
+var (
+	bvidRe = regexp.MustCompile(`BV[0-9A-Za-z]{10}`)
+	biliHeaders = map[string]string{
+		"Referer": "https://www.bilibili.com/",
+		"Origin":  "https://www.bilibili.com",
+	}
+)
+
+type biliViewResp struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    struct {
+		Bvid     string `json:"bvid"`
+		Title    string `json:"title"`
+		Pic      string `json:"pic"`
+		Duration int64  `json:"duration"`
+		Cid      int64  `json:"cid"`
+		Owner    struct {
+			Name string `json:"name"`
+		} `json:"owner"`
+		Pages []struct {
+			Cid      int64  `json:"cid"`
+			Page     int    `json:"page"`
+			Part     string `json:"part"`
+			Duration int64  `json:"duration"`
+		} `json:"pages"`
+	} `json:"data"`
+}
+
+type biliPlayURLResp struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    struct {
+		Quality int `json:"quality"`
+		Durl    []struct {
+			URL  string `json:"url"`
+			Size int64  `json:"size"`
+		} `json:"durl"`
+		Dash *struct {
+			Video []struct {
+				ID      int    `json:"id"`
+				BaseURL string `json:"baseUrl"`
+				Height  int    `json:"height"`
+			} `json:"video"`
+			Audio []struct {
+				ID      int    `json:"id"`
+				BaseURL string `json:"baseUrl"`
+			} `json:"audio"`
+		} `json:"dash"`
+	} `json:"data"`
+}
+
+func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMedia, error) {
+	targetURL := rawURL
+	bvid := bvidRe.FindString(targetURL)
+	if bvid == "" {
+		// Expand short links such as b23.tv.
+		resp, err := fetcher.Fetch(ctx, FetchRequest{
+			URL:             targetURL,
+			FollowRedirects: true,
+			TLSProfile:      "chrome",
+		})
+		if err != nil {
+			return nil, fmt.Errorf("bilibili expand short url: %w", err)
+		}
+		targetURL = resp.FinalURL
+		bvid = bvidRe.FindString(targetURL)
+		if bvid == "" {
+			bvid = bvidRe.FindString(string(resp.Body))
+		}
+	}
+	if bvid == "" {
+		return nil, errors.New("bilibili: failed to extract bvid")
+	}
+
+	pageNum := extractBiliPage(targetURL)
+	viewResp, err := fetcher.Fetch(ctx, FetchRequest{
+		URL:             fmt.Sprintf("https://api.bilibili.com/x/web-interface/view?bvid=%s", url.QueryEscape(bvid)),
+		Headers:         biliHeaders,
+		FollowRedirects: true,
+		TLSProfile:      "chrome",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bilibili view api: %w", err)
+	}
+	if viewResp.StatusCode != 200 {
+		return nil, fmt.Errorf("bilibili view api status %d", viewResp.StatusCode)
+	}
+
+	var view biliViewResp
+	if err := json.Unmarshal(viewResp.Body, &view); err != nil {
+		return nil, fmt.Errorf("bilibili decode view: %w", err)
+	}
+	if view.Code != 0 || view.Data.Cid == 0 {
+		return nil, fmt.Errorf("bilibili view error %d: %s", view.Code, view.Message)
+	}
+
+	cid := view.Data.Cid
+	duration := view.Data.Duration
+	title := view.Data.Title
+	for _, p := range view.Data.Pages {
+		if p.Page == pageNum {
+			cid = p.Cid
+			if p.Duration > 0 {
+				duration = p.Duration
+			}
+			if len(view.Data.Pages) > 1 && p.Part != "" {
+				title = fmt.Sprintf("%s - P%d %s", view.Data.Title, p.Page, p.Part)
+			}
+			break
+		}
+	}
+
+	// Request html5 progressive MP4 stream first (single file with audio, browser-friendly).
+	playEndpoint := fmt.Sprintf(
+		"https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%d&qn=80&fnval=1&platform=html5&high_quality=1",
+		url.QueryEscape(bvid), cid,
+	)
+	playResp, err := fetcher.Fetch(ctx, FetchRequest{
+		URL:             playEndpoint,
+		Headers:         biliHeaders,
+		FollowRedirects: true,
+		TLSProfile:      "chrome",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bilibili playurl api: %w", err)
+	}
+	if playResp.StatusCode != 200 {
+		return nil, fmt.Errorf("bilibili playurl status %d", playResp.StatusCode)
+	}
+
+	var play biliPlayURLResp
+	if err := json.Unmarshal(playResp.Body, &play); err != nil {
+		return nil, fmt.Errorf("bilibili decode playurl: %w", err)
+	}
+	if play.Code != 0 {
+		return nil, fmt.Errorf("bilibili playurl error %d: %s", play.Code, play.Message)
+	}
+
+	var assets []ParsedAsset
+	for i, d := range play.Data.Durl {
+		if d.URL == "" {
+			continue
+		}
+		assets = append(assets, ParsedAsset{
+			ID:          fmt.Sprintf("mp4-%d", i),
+			Label:       biliQualityLabel(play.Data.Quality),
+			MimeType:    "video/mp4",
+			Extension:   "mp4",
+			SizeBytes:   d.Size,
+			DirectURL:   d.URL,
+			Headers:     biliHeaders,
+			PreferProxy: true,
+		})
+	}
+	if len(assets) == 0 && play.Data.Dash != nil {
+		for i, v := range play.Data.Dash.Video {
+			if v.BaseURL == "" {
+				continue
+			}
+			label := fmt.Sprintf("%dp (视频轨)", v.Height)
+			if v.Height == 0 {
+				label = fmt.Sprintf("Video %d", i+1)
+			}
+			assets = append(assets, ParsedAsset{
+				ID:          fmt.Sprintf("dash-v-%d", i),
+				Label:       label,
+				MimeType:    "video/mp4",
+				Extension:   "mp4",
+				DirectURL:   v.BaseURL,
+				Headers:     biliHeaders,
+				PreferProxy: true,
+			})
+		}
+		for i, a := range play.Data.Dash.Audio {
+			if a.BaseURL == "" {
+				continue
+			}
+			assets = append(assets, ParsedAsset{
+				ID:          fmt.Sprintf("dash-a-%d", i),
+				Label:       "音频 (m4a)",
+				MimeType:    "audio/mp4",
+				Extension:   "m4a",
+				DirectURL:   a.BaseURL,
+				Headers:     biliHeaders,
+				PreferProxy: true,
+			})
+		}
+	}
+
+	if len(assets) == 0 {
+		return nil, errors.New("bilibili: no playable streams returned")
+	}
+
+	kind := mediakitv1.MediaKind_MEDIA_KIND_VIDEO
+	if len(view.Data.Pages) > 1 {
+		kind = mediakitv1.MediaKind_MEDIA_KIND_MULTI_PART
+	}
+
+	cover := view.Data.Pic
+	if strings.HasPrefix(cover, "http://") {
+		cover = "https://" + strings.TrimPrefix(cover, "http://")
+	}
+
+	return &ParsedMedia{
+		Platform:        "bilibili",
+		NormalizedURL:   fmt.Sprintf("https://www.bilibili.com/video/%s", bvid),
+		Title:           title,
+		Author:          view.Data.Owner.Name,
+		CoverURL:        cover,
+		CoverHeaders:    biliHeaders,
+		DurationSeconds: duration,
+		Kind:            kind,
+		Assets:          assets,
+	}, nil
+}
+
+func extractBiliPage(rawURL string) int {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return 1
+	}
+	if p, err := strconv.Atoi(u.Query().Get("p")); err == nil && p > 0 {
+		return p
+	}
+	return 1
+}
+
+func biliQualityLabel(qn int) string {
+	switch qn {
+	case 120:
+		return "4K"
+	case 116, 112, 80:
+		return "1080p"
+	case 64:
+		return "720p"
+	case 32:
+		return "480p"
+	case 16:
+		return "360p"
+	default:
+		return "MP4"
+	}
+}

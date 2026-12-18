@@ -1,0 +1,74 @@
+package parsers
+
+import (
+	"context"
+	"errors"
+
+	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
+)
+
+// ErrNoNativeParser indicates a platform should fall through directly to yt-dlp.
+var ErrNoNativeParser = errors.New("no native parser for platform")
+
+// FetchRequest is a transport-agnostic HTTP request routed through NodeService.ProxyFetch.
+type FetchRequest struct {
+	URL             string
+	Method          string
+	Headers         map[string]string
+	FollowRedirects bool
+	TLSProfile      string // "chrome", "firefox", "safari", "safari_ios", "auto"
+}
+
+// FetchResponse is the raw upstream HTTP response returned by a regional node.
+type FetchResponse struct {
+	StatusCode int
+	FinalURL   string
+	Headers    map[string]string
+	Body       []byte
+}
+
+// Fetcher executes HTTP requests via a regional node's TLS-fingerprinted proxy.
+type Fetcher interface {
+	Fetch(ctx context.Context, req FetchRequest) (*FetchResponse, error)
+}
+
+// ParsedAsset represents a single downloadable media asset before proxy signing.
+type ParsedAsset struct {
+	ID          string
+	Label       string
+	MimeType    string
+	Extension   string
+	SizeBytes   int64
+	DirectURL   string
+	Headers     map[string]string
+	IsImage     bool
+	IsHLS       bool
+	PreferProxy bool
+}
+
+// ParsedMedia is the unified output of any native platform parser.
+type ParsedMedia struct {
+	Platform        string
+	NormalizedURL   string
+	Title           string
+	Author          string
+	CoverURL        string
+	CoverHeaders    map[string]string
+	DurationSeconds int64
+	Kind            mediakitv1.MediaKind
+	Assets          []ParsedAsset
+}
+
+// Parse dispatches to the native Go parser for supported platforms.
+func Parse(ctx context.Context, platformID, rawURL string, fetcher Fetcher) (*ParsedMedia, error) {
+	switch platformID {
+	case "bilibili":
+		return parseBilibili(ctx, rawURL, fetcher)
+	case "douyin":
+		return parseDouyin(ctx, rawURL, fetcher)
+	case "xiaohongshu":
+		return parseXiaohongshu(ctx, rawURL, fetcher)
+	default:
+		return nil, ErrNoNativeParser
+	}
+}
