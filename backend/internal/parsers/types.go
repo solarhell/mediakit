@@ -10,6 +10,9 @@ import (
 // ErrNoNativeParser indicates a platform should fall through directly to yt-dlp.
 var ErrNoNativeParser = errors.New("no native parser for platform")
 
+// ErrNotFound indicates the target media was deleted or is private (decisive: do not waste fallback).
+var ErrNotFound = errors.New("media not found or deleted")
+
 // FetchRequest is a transport-agnostic HTTP request routed through NodeService.ProxyFetch.
 type FetchRequest struct {
 	URL             string
@@ -83,9 +86,7 @@ func ParseRenderedHTML(platformID, finalURL, html string) (*ParsedMedia, error) 
 	case "douyin":
 		awemeID := extractDouyinID(finalURL)
 		if awemeID != "" {
-			if parsed, ok := parseDouyinRouterData(awemeID, html); ok {
-				return parsed, nil
-			}
+			return parseDouyinRouterData(awemeID, html)
 		}
 		return nil, errors.New("douyin: rendered html missing router data")
 	default:

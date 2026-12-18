@@ -94,6 +94,25 @@ func TestParseDouyin(t *testing.T) {
 	}
 }
 
+func TestParseDouyinImageNote(t *testing.T) {
+	noteHTML := `<html><script>window._ROUTER_DATA = {"loaderData":{"note_(id)/page":{"videoInfoRes":{"item_list":[{"desc":"抖音图文作品","author":{"nickname":"摄影师"},"images":[{"url_list":["https://p3.douyinpic.com/1.jpg"]},{"url_list":["https://p3.douyinpic.com/2.jpg"]}]}]}}}}</script></html>`
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{
+			StatusCode: 200,
+			FinalURL:   "https://www.iesdouyin.com/share/note/7452373501928803643/",
+			Body:       []byte(noteHTML),
+		}, nil
+	}}
+
+	got, err := Parse(context.Background(), "douyin", "https://v.douyin.com/_1XQSNheZvg/", fetcher)
+	if err != nil {
+		t.Fatalf("Parse douyin image note failed: %v", err)
+	}
+	if got.Kind != mediakitv1.MediaKind_MEDIA_KIND_IMAGE_GALLERY || len(got.Assets) != 2 {
+		t.Fatalf("expected 2 image assets, got %+v", got)
+	}
+}
+
 func TestParseXiaohongshuImageAndVideo(t *testing.T) {
 	imgHTML := `<html><script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"n1":{"note":{"noteId":"n1","type":"normal","title":"图文笔记","desc":"正文","extra":undefined,"user":{"nickname":"博主"},"imageList":[{"urlDefault":"http://sns-webpic.xhscdn.com/1.webp"},{"urlDefault":"http://sns-webpic.xhscdn.com/2.webp"}]}}}}}</script></html>`
 	imgFetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {

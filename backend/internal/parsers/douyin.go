@@ -12,8 +12,8 @@ import (
 )
 
 var (
-	douyinIDRe         = regexp.MustCompile(`/(?:video|note|slides)/(\d+)`)
-	douyinModalIDRe    = regexp.MustCompile(`modal_id=(\d+)`)
+	douyinIDRe         = regexp.MustCompile(`/(?:video|note|slides|shipin)/(\d+)`)
+	douyinModalIDRe    = regexp.MustCompile(`[?&](?:modal_id|aweme_id)=(\d+)`)
 	douyinRouterDataRe = regexp.MustCompile(`window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>`)
 	douyinVideoURIRe   = regexp.MustCompile(`"uri"\s*:\s*"([a-zA-Z0-9_-]{20,})"`)
 )
@@ -23,6 +23,8 @@ const douyinMobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) A
 func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMedia, error) {
 	targetURL := rawURL
 	awemeID := extractDouyinID(targetURL)
+
+	// If it's a short link (v.douyin.com), expand it and reuse the 200 OK HTML directly if available.
 	if awemeID == "" {
 		resp, err := fetcher.Fetch(ctx, FetchRequest{
 			URL:             targetURL,
@@ -35,35 +37,59 @@ func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMe
 		}
 		targetURL = resp.FinalURL
 		awemeID = extractDouyinID(targetURL)
+		if awemeID != "" && resp.StatusCode == 200 && len(resp.Body) > 0 {
+			if parsed, err := parseDouyinRouterData(awemeID, string(resp.Body)); err == nil {
+				return parsed, nil
+			} else if errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+		}
 	}
 	if awemeID == "" {
 		return nil, errors.New("douyin: failed to extract aweme_id")
 	}
 
-	shareURL := fmt.Sprintf("https://www.iesdouyin.com/share/video/%s/", awemeID)
-	resp, err := fetcher.Fetch(ctx, FetchRequest{
-		URL: shareURL,
-		Headers: map[string]string{
-			"User-Agent": douyinMobileUA,
-			"Referer":    "https://www.douyin.com/",
-		},
-		FollowRedirects: true,
-		TLSProfile:      "safari_ios",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("douyin fetch share page: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("douyin share page status %d", resp.StatusCode)
+	// Choose share endpoint order based on URL path (/note/ or /slides/ vs /video/).
+	shareTypes := []string{"video", "note", "slides"}
+	lowerURL := strings.ToLower(targetURL)
+	if strings.Contains(lowerURL, "/note/") {
+		shareTypes = []string{"note", "slides", "video"}
+	} else if strings.Contains(lowerURL, "/slides/") {
+		shareTypes = []string{"slides", "note", "video"}
 	}
 
-	html := string(resp.Body)
-	if parsed, ok := parseDouyinRouterData(awemeID, html); ok {
-		return parsed, nil
+	var lastHTML string
+	var lastErr error
+	for _, st := range shareTypes {
+		shareURL := fmt.Sprintf("https://www.iesdouyin.com/share/%s/%s/", st, awemeID)
+		resp, err := fetcher.Fetch(ctx, FetchRequest{
+			URL: shareURL,
+			Headers: map[string]string{
+				"User-Agent": douyinMobileUA,
+				"Referer":    "https://www.douyin.com/",
+			},
+			FollowRedirects: true,
+			TLSProfile:      "safari_ios",
+		})
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode != 200 {
+			lastErr = fmt.Errorf("douyin share/%s status %d", st, resp.StatusCode)
+			continue
+		}
+		html := string(resp.Body)
+		lastHTML = html
+		if parsed, err := parseDouyinRouterData(awemeID, html); err == nil {
+			return parsed, nil
+		} else if errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
 	}
 
 	// Fallback: extract video_id directly from embedded JSON.
-	if m := douyinVideoURIRe.FindStringSubmatch(html); len(m) == 2 {
+	if m := douyinVideoURIRe.FindStringSubmatch(lastHTML); len(m) == 2 {
 		playURL := fmt.Sprintf("https://www.iesdouyin.com/aweme/v1/play/?video_id=%s&ratio=1080p&line=0", m[1])
 		return &ParsedMedia{
 			Platform:      "douyin",
@@ -81,7 +107,10 @@ func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMe
 		}, nil
 	}
 
-	return nil, errors.New("douyin: failed to locate video payload in page html")
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errors.New("douyin: failed to locate media payload in page html")
 }
 
 func extractDouyinID(u string) string {
@@ -94,18 +123,21 @@ func extractDouyinID(u string) string {
 	return ""
 }
 
-func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, bool) {
+func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, error) {
 	m := douyinRouterDataRe.FindStringSubmatch(html)
 	if len(m) < 2 {
-		return nil, false
+		return nil, errors.New("douyin: router data not found")
 	}
 	var root struct {
 		LoaderData map[string]json.RawMessage `json:"loaderData"`
 	}
 	if err := json.Unmarshal([]byte(m[1]), &root); err != nil {
-		return nil, false
+		return nil, err
 	}
 
+	type douyinImg struct {
+		URLList []string `json:"url_list"`
+	}
 	type awemeItem struct {
 		Desc     string `json:"desc"`
 		Duration int64  `json:"duration"`
@@ -117,51 +149,83 @@ func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, bool) {
 				URI     string   `json:"uri"`
 				URLList []string `json:"url_list"`
 			} `json:"play_addr"`
-			Cover struct {
-				URLList []string `json:"url_list"`
-			} `json:"cover"`
+			Cover douyinImg `json:"cover"`
 		} `json:"video"`
 		Music struct {
-			PlayURL struct {
-				URLList []string `json:"url_list"`
-			} `json:"play_url"`
+			PlayURL douyinImg `json:"play_url"`
 		} `json:"music"`
-		Images []struct {
-			URLList []string `json:"url_list"`
-		} `json:"images"`
+		Images     []douyinImg `json:"images"`
+		ImageInfos []douyinImg `json:"image_infos"`
+	}
+
+	type filterEntry struct {
+		FilterReason string `json:"filter_reason"`
+		Notice       string `json:"notice"`
+		DetailMsg    string `json:"detail_msg"`
 	}
 
 	var item *awemeItem
+	var filterNotice string
 	for _, raw := range root.LoaderData {
 		var page struct {
 			VideoInfoRes struct {
-				ItemList []awemeItem `json:"item_list"`
+				ItemList   []awemeItem   `json:"item_list"`
+				FilterList []filterEntry `json:"filter_list"`
 			} `json:"videoInfoRes"`
+			NoteInfoRes struct {
+				ItemList   []awemeItem   `json:"item_list"`
+				FilterList []filterEntry `json:"filter_list"`
+			} `json:"noteInfoRes"`
 		}
-		if err := json.Unmarshal(raw, &page); err == nil && len(page.VideoInfoRes.ItemList) > 0 {
-			item = &page.VideoInfoRes.ItemList[0]
-			break
+		if err := json.Unmarshal(raw, &page); err == nil {
+			if len(page.VideoInfoRes.ItemList) > 0 {
+				item = &page.VideoInfoRes.ItemList[0]
+				break
+			}
+			if len(page.NoteInfoRes.ItemList) > 0 {
+				item = &page.NoteInfoRes.ItemList[0]
+				break
+			}
+			if filterNotice == "" && len(page.VideoInfoRes.FilterList) > 0 {
+				f := page.VideoInfoRes.FilterList[0]
+				filterNotice = firstNonEmpty(f.Notice, f.DetailMsg, f.FilterReason)
+			}
+			if filterNotice == "" && len(page.NoteInfoRes.FilterList) > 0 {
+				f := page.NoteInfoRes.FilterList[0]
+				filterNotice = firstNonEmpty(f.Notice, f.DetailMsg, f.FilterReason)
+			}
 		}
 	}
 	if item == nil {
-		return nil, false
+		if filterNotice != "" {
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, filterNotice)
+		}
+		return nil, errors.New("douyin: item_list empty")
 	}
 
 	title := strings.TrimSpace(item.Desc)
 	if title == "" {
 		title = "Douyin " + awemeID
 	}
+
+	imgList := item.Images
+	if len(imgList) == 0 {
+		imgList = item.ImageInfos
+	}
+
 	var cover string
 	if len(item.Video.Cover.URLList) > 0 {
 		cover = item.Video.Cover.URLList[0]
+	} else if len(imgList) > 0 && len(imgList[0].URLList) > 0 {
+		cover = imgList[0].URLList[0]
 	}
 
 	var assets []ParsedAsset
 	kind := mediakitv1.MediaKind_MEDIA_KIND_VIDEO
 
-	if len(item.Images) > 0 {
+	if len(imgList) > 0 {
 		kind = mediakitv1.MediaKind_MEDIA_KIND_IMAGE_GALLERY
-		for i, img := range item.Images {
+		for i, img := range imgList {
 			if len(img.URLList) == 0 {
 				continue
 			}
@@ -206,7 +270,7 @@ func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, bool) {
 	}
 
 	if len(assets) == 0 {
-		return nil, false
+		return nil, errors.New("douyin: no assets in item")
 	}
 
 	return &ParsedMedia{
@@ -218,5 +282,5 @@ func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, bool) {
 		DurationSeconds: item.Duration / 1000,
 		Kind:            kind,
 		Assets:          assets,
-	}, true
+	}, nil
 }

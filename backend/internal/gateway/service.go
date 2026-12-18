@@ -74,6 +74,8 @@ func (s *Service) Parse(
 	// 1. Try native Go parser first via regional NodeService.ProxyFetch (fast + residential IP + tls-client).
 	if nativeMedia, resolvedBy, err := s.parseNativeWithFallback(ctx, spec, extractedURL); err == nil {
 		return s.buildNativeResponse(nativeMedia, resolvedBy), nil
+	} else if errors.Is(err, parsers.ErrNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, err)
 	} else if !errors.Is(err, parsers.ErrNoNativeParser) {
 		s.logger.Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", err)
 
@@ -156,7 +158,7 @@ func (s *Service) parseNativeWithFallback(
 			s.breaker.RecordSuccess(breakerKey)
 			return media, "native:" + n.Name, nil
 		}
-		if errors.Is(err, parsers.ErrNoNativeParser) {
+		if errors.Is(err, parsers.ErrNoNativeParser) || errors.Is(err, parsers.ErrNotFound) {
 			return nil, "", err
 		}
 		s.breaker.RecordFailure(breakerKey)
@@ -170,7 +172,7 @@ func (s *Service) parseNativeWithFallback(
 		if err == nil {
 			return media, "native:local", nil
 		}
-		if errors.Is(err, parsers.ErrNoNativeParser) {
+		if errors.Is(err, parsers.ErrNoNativeParser) || errors.Is(err, parsers.ErrNotFound) {
 			return nil, "", err
 		}
 		lastErr = err
