@@ -29,8 +29,10 @@ type ProxyFetchRequest struct {
 	Body            []byte                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
 	TimeoutMs       int32                  `protobuf:"varint,5,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
 	FollowRedirects bool                   `protobuf:"varint,6,opt,name=follow_redirects,json=followRedirects,proto3" json:"follow_redirects,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Optional TLS fingerprint profile: "auto" (default), "chrome", "firefox", "safari", "safari_ios".
+	TlsProfile    string `protobuf:"bytes,7,opt,name=tls_profile,json=tlsProfile,proto3" json:"tls_profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProxyFetchRequest) Reset() {
@@ -103,6 +105,13 @@ func (x *ProxyFetchRequest) GetFollowRedirects() bool {
 		return x.FollowRedirects
 	}
 	return false
+}
+
+func (x *ProxyFetchRequest) GetTlsProfile() string {
+	if x != nil {
+		return x.TlsProfile
+	}
+	return ""
 }
 
 type ProxyFetchResponse struct {
@@ -678,7 +687,7 @@ var File_mediakit_v1_node_proto protoreflect.FileDescriptor
 
 const file_mediakit_v1_node_proto_rawDesc = "" +
 	"\n" +
-	"\x16mediakit/v1/node.proto\x12\vmediakit.v1\"\x9e\x02\n" +
+	"\x16mediakit/v1/node.proto\x12\vmediakit.v1\"\xbf\x02\n" +
 	"\x11ProxyFetchRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12E\n" +
@@ -686,7 +695,9 @@ const file_mediakit_v1_node_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\fR\x04body\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x05 \x01(\x05R\ttimeoutMs\x12)\n" +
-	"\x10follow_redirects\x18\x06 \x01(\bR\x0ffollowRedirects\x1a:\n" +
+	"\x10follow_redirects\x18\x06 \x01(\bR\x0ffollowRedirects\x12\x1f\n" +
+	"\vtls_profile\x18\a \x01(\tR\n" +
+	"tlsProfile\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xea\x01\n" +

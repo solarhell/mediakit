@@ -29,6 +29,8 @@ message ProxyFetchRequest {
   bytes body = 4;
   int32 timeout_ms = 5;
   bool follow_redirects = 6;
+  // Optional TLS fingerprint profile: "auto" (default), "chrome", "firefox", "safari", "safari_ios".
+  string tls_profile = 7;
 }
 
 message ProxyFetchResponse {

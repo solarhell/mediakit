@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
+	"github.com/solarhell/mediakit/backend/internal/browserhttp"
 )
 
 const (
@@ -42,6 +43,7 @@ type Config struct {
 type Service struct {
 	cfg        Config
 	httpClient *http.Client
+	browser    *browserhttp.Client
 	dlpSem     chan struct{}
 	logger     *slog.Logger
 }
@@ -74,6 +76,7 @@ func NewService(cfg Config) *Service {
 	return &Service{
 		cfg:        cfg,
 		httpClient: &http.Client{Transport: transport},
+		browser:    browserhttp.NewClient(),
 		dlpSem:     make(chan struct{}, cfg.MaxDlpConcurrency),
 		logger:     logger,
 	}
@@ -87,59 +90,32 @@ func (s *Service) ProxyFetch(
 	if strings.TrimSpace(msg.GetUrl()) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("url is required"))
 	}
-	method := msg.GetMethod()
-	if method == "" {
-		method = http.MethodGet
-	}
 
 	timeout := defaultFetchTimeout
 	if msg.GetTimeoutMs() > 0 {
 		timeout = time.Duration(msg.GetTimeoutMs()) * time.Millisecond
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
-	httpReq, err := http.NewRequestWithContext(reqCtx, method, msg.GetUrl(), bytes.NewReader(msg.GetBody()))
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid request: %w", err))
-	}
-	for k, v := range msg.GetHeaders() {
-		httpReq.Header.Set(k, v)
-	}
-	if httpReq.Header.Get("User-Agent") == "" {
-		httpReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	}
-
-	client := *s.httpClient
-	if !msg.GetFollowRedirects() {
-		client.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-	}
-
-	resp, err := client.Do(httpReq)
+	resp, err := s.browser.Do(ctx, browserhttp.Request{
+		URL:             msg.GetUrl(),
+		Method:          msg.GetMethod(),
+		Headers:         msg.GetHeaders(),
+		Body:            msg.GetBody(),
+		Timeout:         timeout,
+		FollowRedirects: msg.GetFollowRedirects(),
+		Profile:         msg.GetTlsProfile(),
+		ProxyURL:        s.cfg.YtdlpProxy,
+		MaxBodyBytes:    maxProxyBodyBytes,
+	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("upstream fetch failed: %w", err))
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyBodyBytes))
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("read upstream body: %w", err))
-	}
-
-	respHeaders := make(map[string]string, len(resp.Header))
-	for k, vals := range resp.Header {
-		if len(vals) > 0 {
-			respHeaders[k] = strings.Join(vals, ", ")
-		}
 	}
 
 	return connect.NewResponse(&mediakitv1.ProxyFetchResponse{
 		StatusCode: int32(resp.StatusCode),
-		FinalUrl:   resp.Request.URL.String(),
-		Headers:    respHeaders,
-		Body:       body,
+		FinalUrl:   resp.FinalURL,
+		Headers:    resp.Headers,
+		Body:       resp.Body,
 	}), nil
 }
 
