@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { mediaClient } from "./client";
+import { trackEvent } from "./analytics";
+import { LegalView, type LegalPage } from "./LegalPages";
 import { MediaKind, type MediaAsset, type ParseResponse, type PlatformInfo } from "./gen/mediakit/v1/media_pb";
 
 type Lang = "zh" | "en";
@@ -16,9 +18,9 @@ const HISTORY_KEY = "mediakit_history_v1";
 const I18N = {
   zh: {
     eyebrow: "免费 · 免登录 · 无水印",
-    headline: "全平台高清视频与图集下载",
-    subtitle: "粘贴链接或分享文案，秒级解析原画视频、音频与高清图片，打开即用。",
-    placeholder: "粘贴 B站、抖音、小红书、YouTube、TikTok、X 等链接或分享文案...",
+    headline: "全平台高清视频与图集保存工具",
+    subtitle: "粘贴公开分享链接或口令文案，秒级解析原画视频、音频与高清图片，打开即用。",
+    placeholder: "粘贴 B站、抖音、小红书、快手、TikTok、X、Instagram 链接或分享文案...",
     paste: "粘贴",
     clear: "清空",
     parse: "立即解析",
@@ -39,13 +41,33 @@ const I18N = {
       { title: "无水印原画", desc: "自动提取高清无水印视频、原声音乐与无损图集" },
       { title: "即贴即下", desc: "支持直接粘贴 App 分享口令，无需注册登录或安装插件" },
       { title: "多端通用", desc: "手机与电脑浏览器均可在线预览播放、一键保存" }
-    ]
+    ],
+    faqTitle: "常见问题",
+    faqs: [
+      {
+        q: "支持哪些内容格式？",
+        a: "支持主流社交与短视频平台的公开视频（MP4）、背景音乐/音频（MP3/M4A）以及高清图文画廊，自动提取最高可用画质。"
+      },
+      {
+        q: "需要注册账号或安装浏览器插件吗？",
+        a: "完全不需要。直接把 App 里的分享口令或网页链接粘贴进输入框即可，手机和电脑浏览器都能直接使用。"
+      },
+      {
+        q: "为什么个别链接提示无法解析？",
+        a: "私密作品、仅粉丝可见内容或已被作者删除的作品无法公开解析；如果遇到短时网络波动，稍后重试即可。"
+      },
+      {
+        q: "下载的文件会保存在你们的服务器上吗？",
+        a: "不会。我们不存储任何用户下载的音视频文件，历史记录也只保存在您自己的浏览器本地，可随时清空。"
+      }
+    ],
+    footer: { privacy: "隐私政策", terms: "服务条款", dmca: "版权声明 (DMCA)" }
   },
   en: {
     eyebrow: "Free · No Login · Watermark-Free",
-    headline: "Download HD Videos, Audio & Galleries",
-    subtitle: "Paste any link or share text to save original-quality media in seconds.",
-    placeholder: "Paste a link from Bilibili, Douyin, Xiaohongshu, YouTube, TikTok, X...",
+    headline: "Save HD Videos, Audio & Galleries",
+    subtitle: "Paste any publicly shared link or copy text to save original-quality media in seconds.",
+    placeholder: "Paste a link from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram...",
     paste: "Paste",
     clear: "Clear",
     parse: "Parse",
@@ -66,7 +88,27 @@ const I18N = {
       { title: "Original Quality", desc: "Save watermark-free HD videos, audio tracks, and full galleries" },
       { title: "Paste & Go", desc: "Works with raw URLs or share copy — no account or extension required" },
       { title: "Every Device", desc: "Preview and download smoothly on desktop and mobile browsers" }
-    ]
+    ],
+    faqTitle: "FAQ",
+    faqs: [
+      {
+        q: "What formats are supported?",
+        a: "Public videos (MP4), audio tracks (MP3/M4A), and full-resolution image galleries across major social platforms."
+      },
+      {
+        q: "Do I need an account or browser extension?",
+        a: "No. Paste the link or app share copy directly in your mobile or desktop browser."
+      },
+      {
+        q: "Why did a link fail to parse?",
+        a: "Private, login-only, or deleted posts cannot be accessed. For temporary network hiccups, simply try again."
+      },
+      {
+        q: "Do you store downloaded files on your servers?",
+        a: "Never. No media files are archived on our servers, and recent history stays strictly inside your own browser."
+      }
+    ],
+    footer: { privacy: "Privacy Policy", terms: "Terms", dmca: "DMCA" }
   }
 } as const;
 
@@ -102,8 +144,19 @@ function loadHistory(): HistoryItem[] {
   }
 }
 
+function detectLegalPage(pathname: string): LegalPage | null {
+  const clean = pathname.replace(/\/+$/, "").toLowerCase();
+  if (clean === "/privacy") return "privacy";
+  if (clean === "/terms") return "terms";
+  if (clean === "/dmca") return "dmca";
+  return null;
+}
+
 export function App() {
   const [lang, setLang] = useState<Lang>("zh");
+  const [legalPage, setLegalPage] = useState<LegalPage | null>(() =>
+    detectLegalPage(window.location.pathname)
+  );
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,9 +169,22 @@ export function App() {
   const t = I18N[lang];
 
   useEffect(() => {
+    const onPop = () => setLegalPage(detectLegalPage(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  function navigateLegal(page: LegalPage | null) {
+    const nextPath = page ? `/${page}` : "/";
+    window.history.pushState({}, "", nextPath);
+    setLegalPage(page);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  useEffect(() => {
     mediaClient
       .listPlatforms({})
-      .then((res) => setPlatforms(res.platforms))
+      .then((res) => setPlatforms(res.platforms.filter((p) => p.id !== "youtube")))
       .catch(() => {});
   }, []);
 
@@ -131,6 +197,7 @@ export function App() {
     try {
       const resp = await mediaClient.parse({ rawInput: trimmed });
       setResult(resp);
+      trackEvent("parse_success", { platform: resp.platform, assets: resp.assets.length });
       const nextHistory: HistoryItem[] = [
         {
           url: resp.normalizedUrl || trimmed,
@@ -147,7 +214,9 @@ export function App() {
         // ignore storage quota errors
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      trackEvent("parse_error", { message: msg.slice(0, 80) });
       setResult(null);
     } finally {
       setLoading(false);
@@ -186,10 +255,10 @@ export function App() {
   return (
     <main className="container">
       <nav className="topbar">
-        <div className="brand">
+        <button type="button" className="brand" onClick={() => navigateLegal(null)}>
           <span className="brand-dot" />
           <strong>MediaKit</strong>
-        </div>
+        </button>
         <button
           type="button"
           className="lang-btn"
@@ -198,6 +267,11 @@ export function App() {
           {lang === "zh" ? "EN" : "中文"}
         </button>
       </nav>
+
+      {legalPage ? (
+        <LegalView page={legalPage} lang={lang} onBack={() => navigateLegal(null)} />
+      ) : (
+        <>
 
       <header className="hero">
         <span className="eyebrow">{t.eyebrow}</span>
@@ -301,13 +375,27 @@ export function App() {
                       </small>
                     </div>
                     <div className="asset-actions">
-                      <a className="btn-dl" href={href} target="_blank" rel="noreferrer">
+                      <a
+                        className="btn-dl"
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() =>
+                          trackEvent("download_click", {
+                            platform: result.platform,
+                            ext: asset.extension
+                          })
+                        }
+                      >
                         {t.download}
                       </a>
                       <button
                         type="button"
                         className="btn-copy"
-                        onClick={() => void onCopy(asset.id, href)}
+                        onClick={() => {
+                          trackEvent("copy_link", { platform: result.platform });
+                          void onCopy(asset.id, href);
+                        }}
                       >
                         {copiedId === asset.id ? t.copied : t.copy}
                       </button>
@@ -359,14 +447,28 @@ export function App() {
       )}
 
       {!result && (
-        <section className="features">
-          {t.features.map((f) => (
-            <div key={f.title} className="feature-card">
-              <h3>{f.title}</h3>
-              <p>{f.desc}</p>
+        <>
+          <section className="features">
+            {t.features.map((f) => (
+              <div key={f.title} className="feature-card">
+                <h3>{f.title}</h3>
+                <p>{f.desc}</p>
+              </div>
+            ))}
+          </section>
+
+          <section className="faq">
+            <h2>{t.faqTitle}</h2>
+            <div className="faq-list">
+              {t.faqs.map((item) => (
+                <details key={item.q} className="faq-item">
+                  <summary>{item.q}</summary>
+                  <p>{item.a}</p>
+                </details>
+              ))}
             </div>
-          ))}
-        </section>
+          </section>
+        </>
       )}
 
       {history.length > 0 && (
@@ -402,6 +504,41 @@ export function App() {
           </div>
         </section>
       )}
+        </>
+      )}
+
+      <footer className="footer">
+        <span>© {new Date().getFullYear()} MediaKit</span>
+        <div className="footer-links">
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateLegal("privacy");
+            }}
+          >
+            {t.footer.privacy}
+          </a>
+          <a
+            href="/terms"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateLegal("terms");
+            }}
+          >
+            {t.footer.terms}
+          </a>
+          <a
+            href="/dmca"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateLegal("dmca");
+            }}
+          >
+            {t.footer.dmca}
+          </a>
+        </div>
+      </footer>
     </main>
   );
 }

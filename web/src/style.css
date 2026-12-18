@@ -32,6 +32,11 @@ body {
   align-items: center;
   gap: 8px;
   font-size: 1.05rem;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
 }
 
 .brand-dot {
@@ -402,6 +407,81 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.faq {
+  margin-top: 32px;
+}
+
+.faq h2 {
+  font-size: 1.1rem;
+  margin: 0 0 12px;
+  color: #f0f6fc;
+}
+
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.faq-item {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(22, 27, 34, 0.55);
+  border: 1px solid #21262d;
+}
+
+.faq-item summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: #e6edf3;
+  font-size: 0.92rem;
+}
+
+.faq-item p {
+  margin: 8px 0 0;
+  color: #8b949e;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.legal-card h1 {
+  margin: 16px 0 12px;
+  font-size: 1.5rem;
+}
+
+.legal-p {
+  color: #c9d1d9;
+  line-height: 1.7;
+  font-size: 0.94rem;
+}
+
+.footer {
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid #21262d;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 0.82rem;
+  color: #8b949e;
+}
+
+.footer-links {
+  display: flex;
+  gap: 16px;
+}
+
+.footer-links a {
+  color: #8b949e;
+  text-decoration: none;
+}
+
+.footer-links a:hover {
+  color: #e6edf3;
 }
 
 @media (max-width: 600px) {
