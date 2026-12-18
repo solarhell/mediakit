@@ -13,6 +13,7 @@ import (
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
 	"github.com/solarhell/mediakit/backend/internal/breaker"
+	"github.com/solarhell/mediakit/backend/internal/cache"
 	"github.com/solarhell/mediakit/backend/internal/parsers"
 	"github.com/solarhell/mediakit/backend/internal/platform"
 	"github.com/solarhell/mediakit/backend/internal/token"
@@ -38,15 +39,23 @@ type Config struct {
 	LocalNodeID   string                               // Identifier for LocalNode (e.g. "wolo-jakarta")
 	LocalRegion   string                               // Region tag for LocalNode (e.g. "overseas")
 	HealthChecker NodeHealthChecker                    // Optional controller reconciler
+	CacheCapacity int                                  // Max cached parse entries (default 2048)
 	ProxyBaseURL  string                               // e.g. https://proxy.dl.example.com
 	Signer        *token.Signer                        // Optional AES-256-GCM signer for Worker URLs
 	Logger        *slog.Logger
+}
+
+type cachedResult struct {
+	native     *parsers.ParsedMedia
+	dlp        *mediakitv1.ExtractDlpResponse
+	resolvedBy string
 }
 
 // Service implements mediakitv1connect.MediaServiceHandler.
 type Service struct {
 	cfg     Config
 	breaker *breaker.Breaker
+	cache   *cache.Cache[cachedResult]
 	logger  *slog.Logger
 }
 
@@ -55,10 +64,36 @@ func NewService(cfg Config) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	capSize := cfg.CacheCapacity
+	if capSize <= 0 {
+		capSize = 2048
+	}
 	return &Service{
 		cfg:     cfg,
 		breaker: breaker.New(3, 60*time.Second),
+		cache:   cache.New[cachedResult](capSize),
 		logger:  logger,
+	}
+}
+
+// CacheStats returns live LRU + singleflight metrics for /status.
+func (s *Service) CacheStats() cache.Stats {
+	if s == nil {
+		return cache.Stats{}
+	}
+	return s.cache.Stats()
+}
+
+func cacheTTLForPlatform(platformID string) time.Duration {
+	switch platformID {
+	case "douyin", "kuaishou":
+		return 3 * time.Minute
+	case "bilibili", "xiaohongshu":
+		return 5 * time.Minute
+	case "x":
+		return 30 * time.Minute
+	default:
+		return 10 * time.Minute
 	}
 }
 
@@ -72,27 +107,59 @@ func (s *Service) Parse(
 	}
 
 	spec := platform.Detect(extractedURL)
+	cacheKey := spec.ID + "|" + extractedURL + "|" + req.Msg.GetPreferredQuality()
 
-	// 1. Try native Go parser first via regional NodeService.ProxyFetch (fast + residential IP + tls-client).
-	if nativeMedia, resolvedBy, err := s.parseNativeWithFallback(ctx, spec, extractedURL); err == nil {
-		return s.buildNativeResponse(nativeMedia, resolvedBy), nil
-	} else if errors.Is(err, parsers.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeNotFound, err)
-	} else if !errors.Is(err, parsers.ErrNoNativeParser) {
-		s.logger.Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", err)
+	res, hit, err := s.cache.GetOrDo(ctx, cacheKey, func(fnCtx context.Context) (cachedResult, time.Duration, error) {
+		ttl := cacheTTLForPlatform(spec.ID)
 
-		// 1.5 Try JS rendering fallback via Cloudflare Kitesurf / self-hosted Kitesurf.
-		if renderedMedia, renderedBy, renderErr := s.parseRenderedWithFallback(ctx, spec, extractedURL); renderErr == nil {
-			return s.buildNativeResponse(renderedMedia, renderedBy), nil
+		// 1. Try native Go parser first via regional NodeService.ProxyFetch.
+		if nativeMedia, resolvedBy, nativeErr := s.parseNativeWithFallback(fnCtx, spec, extractedURL); nativeErr == nil {
+			return cachedResult{native: nativeMedia, resolvedBy: resolvedBy}, ttl, nil
+		} else if errors.Is(nativeErr, parsers.ErrNotFound) {
+			return cachedResult{}, 0, connect.NewError(connect.CodeNotFound, nativeErr)
+		} else if !errors.Is(nativeErr, parsers.ErrNoNativeParser) {
+			s.logger.Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", nativeErr)
+
+			// 1.5 Try JS rendering fallback via Cloudflare Kitesurf / self-hosted Kitesurf.
+			if renderedMedia, renderedBy, renderErr := s.parseRenderedWithFallback(fnCtx, spec, extractedURL); renderErr == nil {
+				return cachedResult{native: renderedMedia, resolvedBy: renderedBy}, ttl, nil
+			}
 		}
-	}
 
-	// 2. Fallback to yt-dlp across regional nodes.
-	dlpResp, resolvedBy, err := s.extractWithFallback(ctx, spec, extractedURL, req.Msg.GetPreferredQuality())
+		// 2. Fallback to yt-dlp across regional nodes.
+		dlpResp, resolvedBy, dlpErr := s.extractWithFallback(fnCtx, spec, extractedURL, req.Msg.GetPreferredQuality())
+		if dlpErr != nil {
+			return cachedResult{}, 0, dlpErr
+		}
+		return cachedResult{dlp: dlpResp, resolvedBy: resolvedBy}, ttl, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
+	// Mint fresh AES-256-GCM proxy tokens on every response (even on cache hit).
+	var resp *connect.Response[mediakitv1.ParseResponse]
+	if res.native != nil {
+		resp = s.buildNativeResponse(res.native, res.resolvedBy)
+	} else {
+		resp = s.buildDlpResponse(spec, extractedURL, res.dlp, res.resolvedBy)
+	}
+	if hit {
+		resp.Header().Set("X-Mediakit-Cache", "HIT")
+	} else {
+		resp.Header().Set("X-Mediakit-Cache", "MISS")
+	}
+	// Gateway owns parse caching so signed proxy tokens are always minted fresh.
+	resp.Header().Set("Cache-Control", "private, no-store")
+	return resp, nil
+}
+
+func (s *Service) buildDlpResponse(
+	spec platform.Spec,
+	extractedURL string,
+	dlpResp *mediakitv1.ExtractDlpResponse,
+	resolvedBy string,
+) *connect.Response[mediakitv1.ParseResponse] {
 	title := strings.TrimSpace(dlpResp.GetTitle())
 	if title == "" {
 		title = spec.DisplayName + " media"
@@ -114,7 +181,7 @@ func (s *Service) Parse(
 		kind = mediakitv1.MediaKind_MEDIA_KIND_AUDIO
 	}
 
-	resp := connect.NewResponse(&mediakitv1.ParseResponse{
+	return connect.NewResponse(&mediakitv1.ParseResponse{
 		Platform:        spec.ID,
 		NormalizedUrl:   extractedURL,
 		Title:           title,
@@ -125,9 +192,6 @@ func (s *Service) Parse(
 		Assets:          assets,
 		ResolvedBy:      resolvedBy,
 	})
-	// Allow Cloudflare Free CDN to cache idempotent GET Parse responses.
-	resp.Header().Set("Cache-Control", "public, s-maxage=600, stale-while-revalidate=3600")
-	return resp, nil
 }
 
 func (s *Service) ListPlatforms(

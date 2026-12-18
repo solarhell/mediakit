@@ -113,6 +113,7 @@ func main() {
 	}
 
 	var reconciler *controller.Reconciler
+	var gw *gateway.Service
 	reconcileCtx, cancelReconcile := context.WithCancel(context.Background())
 	defer cancelReconcile()
 
@@ -133,7 +134,7 @@ func main() {
 			go reconciler.Run(reconcileCtx)
 		}
 
-		gw := gateway.NewService(gateway.Config{
+		gw = gateway.NewService(gateway.Config{
 			Nodes:         remoteNodes,
 			LocalNode:     localNode,
 			LocalNodeID:   *nodeID,
@@ -173,7 +174,7 @@ func main() {
 			logger.Error("failed to listen on management address", "addr", *managementAddr, "error", err)
 			os.Exit(1)
 		}
-		mgmtMux := buildManagementMux(startedAt, *mode, reconciler)
+		mgmtMux := buildManagementMux(startedAt, *mode, reconciler, gw)
 		mgmtSrv = &http.Server{
 			Handler:           mgmtMux,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -205,7 +206,7 @@ func main() {
 	logger.Info("mediakit server drained and stopped", "pid", os.Getpid())
 }
 
-func buildManagementMux(startedAt time.Time, mode string, reconciler *controller.Reconciler) *http.ServeMux {
+func buildManagementMux(startedAt time.Time, mode string, reconciler *controller.Reconciler, gw *gateway.Service) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -216,6 +217,7 @@ func buildManagementMux(startedAt time.Time, mode string, reconciler *controller
 			"started_at":     startedAt,
 			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
 			"nodes":          reconciler.Snapshot(),
+			"cache":          gw.CacheStats(),
 		})
 	})
 	mux.HandleFunc("/reconcile", func(w http.ResponseWriter, r *http.Request) {
