@@ -179,14 +179,15 @@ func (s *Service) planCandidates(preferredRegion string) []execCandidate {
 }
 
 // regionAffinityScore ranks nodes for a platform's preferred region:
-//   - Exact match (e.g., cn-residential == cn-residential, overseas == overseas): 300 (+10 if local)
-//   - Same geo family (e.g., cn-cloud backup when cn-residential is down): 200 (+10 if local)
+//   - Exact or hierarchical prefix match (e.g., cn-residential-nanjing matches cn-residential,
+//     overseas-jakarta matches overseas): 300 (+10 if local)
+//   - Same geo family (e.g., cn-shanghai backup when cn-residential-nanjing is down): 200 (+10 if local)
 //   - Cross-region fallback (e.g., overseas when all CN nodes are down): 100 (+10 if local)
 func regionAffinityScore(nodeRegion, preferredRegion string, isLocal bool) int {
 	nr := strings.ToLower(strings.TrimSpace(nodeRegion))
 	pr := strings.ToLower(strings.TrimSpace(preferredRegion))
 	score := 100
-	if pr != "" && nr == pr {
+	if pr != "" && (nr == pr || strings.HasPrefix(nr, pr+"-")) {
 		score = 300
 	} else if sameGeoFamily(nr, pr) {
 		score = 200

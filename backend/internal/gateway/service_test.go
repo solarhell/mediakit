@@ -52,11 +52,11 @@ func TestPlanCandidatesRegionAffinity(t *testing.T) {
 	svc := NewService(Config{
 		LocalNode:   dummyLocalNode{},
 		LocalNodeID: "wolo-jakarta",
-		LocalRegion: "overseas",
+		LocalRegion: "overseas-jakarta",
 		Nodes: []RegionalNode{
-			{Name: "cn-shanghai", Region: "cn-cloud"},
-			{Name: "cn-lab", Region: "cn-residential"},
-			{Name: "hk-proxy", Region: "overseas"},
+			{Name: "cn-shanghai", Region: "cn-cloud-shanghai"},
+			{Name: "cn-lab", Region: "cn-residential-nanjing"},
+			{Name: "hk-proxy", Region: "overseas-hk"},
 		},
 	})
 
