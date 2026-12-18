@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>solarhell/.github"
+  ],
+  "packageRules": [
+    {
+      "groupName": "buf & connectrpc",
+      "matchManagers": [
+        "buf",
+        "gomod",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "/^buf\\.build\\//",
+        "/^connectrpc\\.com\\//",
+        "/^google\\.golang\\.org\\/protobuf$/",
+        "/^@connectrpc\\//",
+        "/^@bufbuild\\//"
+      ]
+    }
+  ]
+}

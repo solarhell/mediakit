@@ -1,0 +1,18 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/solarhell/mediakit/backend/gen
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.36.12
+    out: backend/gen
+    opt: paths=source_relative
+  - remote: buf.build/connectrpc/go:v1.18.1
+    out: backend/gen
+    opt: paths=source_relative
+  - remote: buf.build/bufbuild/es:v2.17.0
+    out: web/src/gen
+    opt:
+      - target=ts
+      - import_extension=none

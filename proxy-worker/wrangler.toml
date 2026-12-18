@@ -1,0 +1,8 @@
+name = "mediakit-stream-proxy"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-03-31"
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
+
+# Set PROXY_SECRET via `wrangler secret put PROXY_SECRET` (or .dev.vars locally).

@@ -1,0 +1,181 @@
+pub mod token;
+
+use sha2::{Digest, Sha256};
+use token::{open_token, seal_token_with_nonce, validate_public_url, TokenPayload, TOKEN_VERSION};
+use url::Url;
+use worker::*;
+
+#[event(fetch)]
+async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let url = req.url()?;
+    let path = url.path();
+
+    if path == "/healthz" {
+        return Response::ok(r#"{"ok":true}"#);
+    }
+
+    if req.method() == Method::Options {
+        return Ok(with_cors(Response::empty()?.with_status(204)));
+    }
+
+    if req.method() != Method::Get && req.method() != Method::Head {
+        return Response::error("Method Not Allowed", 405);
+    }
+
+    let secret = match env.secret("PROXY_SECRET").or_else(|_| env.var("PROXY_SECRET")) {
+        Ok(val) => val.to_string(),
+        Err(_) => return Response::error("PROXY_SECRET not configured", 503),
+    };
+
+    let tok = match url.query_pairs().find(|(k, _)| k == "t").map(|(_, v)| v.into_owned()) {
+        Some(t) if !t.is_empty() => t,
+        _ => return Response::error("missing token parameter", 400),
+    };
+
+    let now_unix = (Date::now().as_millis() / 1000) as i64;
+    let payload = match open_token(&secret, &tok, now_unix) {
+        Ok(p) => p,
+        Err(msg) => return Response::error(msg, 403),
+    };
+
+    match path {
+        "/stream" => proxy_binary(&req, &payload, false).await,
+        "/img" => proxy_binary(&req, &payload, true).await,
+        "/hls" => proxy_hls(&url, &secret, &payload).await,
+        _ => Response::error("Not Found", 404),
+    }
+}
+
+async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> Result<Response> {
+    let headers = build_upstream_headers(req, payload)?;
+    let mut init = RequestInit::new();
+    init.with_method(req.method());
+    init.with_headers(headers);
+
+    let upstream_req = Request::new_with_init(&payload.u, &init)?;
+    let upstream_resp = Fetch::Request(upstream_req).send().await?;
+
+    let resp_headers = Headers::new();
+    for header_name in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "etag",
+        "last-modified",
+    ] {
+        if let Ok(Some(val)) = upstream_resp.headers().get(header_name) {
+            resp_headers.set(header_name, &val)?;
+        }
+    }
+
+    if is_image {
+        resp_headers.set("cache-control", "public, max-age=86400")?;
+    } else {
+        resp_headers.set("cache-control", "private, max-age=300")?;
+        if !payload.f.is_empty() {
+            let encoded = percent_encode_filename(&payload.f);
+            resp_headers.set(
+                "content-disposition",
+                &format!("attachment; filename*=UTF-8''{encoded}"),
+            )?;
+        }
+    }
+
+    let resp = upstream_resp.with_headers(resp_headers);
+    Ok(with_cors(resp))
+}
+
+async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Result<Response> {
+    let headers = Headers::new();
+    for (k, v) in &payload.h {
+        headers.set(k, v)?;
+    }
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get);
+    init.with_headers(headers);
+
+    let upstream_req = Request::new_with_init(&payload.u, &init)?;
+    let mut upstream_resp = Fetch::Request(upstream_req).send().await?;
+    let body = upstream_resp.text().await?;
+
+    let base_upstream = Url::parse(&payload.u).map_err(|e| Error::RustError(e.to_string()))?;
+    let origin = worker_url.origin().ascii_serialization();
+
+    let mut rewritten = String::with_capacity(body.len() * 2);
+    for (idx, line) in body.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            rewritten.push_str(line);
+            rewritten.push('\n');
+            continue;
+        }
+        let resolved = match base_upstream.join(trimmed) {
+            Ok(u) if validate_public_url(u.as_str()).is_ok() => u,
+            _ => {
+                rewritten.push_str(line);
+                rewritten.push('\n');
+                continue;
+            }
+        };
+        let is_playlist = resolved.path().to_ascii_lowercase().ends_with(".m3u8");
+        let child_kind = if is_playlist { "hls" } else { "stream" };
+        let child_payload = TokenPayload {
+            v: TOKEN_VERSION,
+            u: resolved.to_string(),
+            h: payload.h.clone(),
+            f: String::new(),
+            k: child_kind.to_string(),
+            exp: payload.exp,
+        };
+        // Deterministic unique nonce per segment within the playlist expiry window.
+        let nonce_hash = Sha256::digest(format!("{}:{}:{}", payload.exp, idx, resolved));
+        let mut nonce = [0u8; 12];
+        nonce.copy_from_slice(&nonce_hash[..12]);
+
+        if let Ok(tok) = seal_token_with_nonce(secret, &child_payload, nonce) {
+            rewritten.push_str(&format!("{origin}/{child_kind}?t={tok}\n"));
+        } else {
+            rewritten.push_str(line);
+            rewritten.push('\n');
+        }
+    }
+
+    let resp_headers = Headers::new();
+    resp_headers.set("content-type", "application/vnd.apple.mpegurl")?;
+    resp_headers.set("cache-control", "private, no-store")?;
+    let resp = Response::ok(rewritten)?.with_headers(resp_headers);
+    Ok(with_cors(resp))
+}
+
+fn build_upstream_headers(req: &Request, payload: &TokenPayload) -> Result<Headers> {
+    let headers = Headers::new();
+    for (k, v) in &payload.h {
+        headers.set(k, v)?;
+    }
+    if let Ok(Some(range)) = req.headers().get("range") {
+        headers.set("range", &range)?;
+    }
+    Ok(headers)
+}
+
+fn with_cors(mut resp: Response) -> Response {
+    let _ = resp.headers_mut().set("access-control-allow-origin", "*");
+    let _ = resp
+        .headers_mut()
+        .set("access-control-allow-methods", "GET, HEAD, OPTIONS");
+    let _ = resp.headers_mut().set("access-control-allow-headers", "Range");
+    resp
+}
+
+fn percent_encode_filename(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}

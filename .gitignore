@@ -1,0 +1,24 @@
+# OS & Editors
+.DS_Store
+.idea/
+.vscode/
+
+# Env & local secrets
+.env
+.env.local
+.dev.vars
+
+# Go
+/backend/bin/
+*.test
+*.out
+
+# Rust / Wrangler
+/proxy-worker/target/
+/proxy-worker/build/
+/proxy-worker/.wrangler/
+
+# Node / Web
+/web/node_modules/
+/web/dist/
+*.tsbuildinfo

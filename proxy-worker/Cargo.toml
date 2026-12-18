@@ -1,0 +1,23 @@
+[package]
+name = "mediakit-stream-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+url = "2.5"
+worker = "0.9"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package mediakit.v1;
+
+// MediaService is the public ConnectRPC API consumed by the web frontend
+// and internal applications.
+service MediaService {
+  // Parse extracts media metadata and signed download/playback links.
+  // Marked NO_SIDE_EFFECTS so Connect-Web issues HTTP GET requests that
+  // Cloudflare Free CDN can cache at the edge.
+  rpc Parse(ParseRequest) returns (ParseResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // ListPlatforms returns the platforms enabled on this deployment.
+  rpc ListPlatforms(ListPlatformsRequest) returns (ListPlatformsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message ParseRequest {
+  // Raw URL or share text containing a supported media URL.
+  string raw_input = 1;
+  // Optional preferred quality hint (e.g., "1080p", "720p", "audio").
+  string preferred_quality = 2;
+}
+
+message ParseResponse {
+  string platform = 1;
+  string normalized_url = 2;
+  string title = 3;
+  string author = 4;
+  // Cover image URL (automatically signed via stream-proxy /img when needed).
+  string cover_url = 5;
+  int64 duration_seconds = 6;
+  MediaKind kind = 7;
+  repeated MediaAsset assets = 8;
+  // Diagnostic label showing which resolver succeeded (e.g. "yt_dlp:local", "kitesurf:cf").
+  string resolved_by = 9;
+}
+
+enum MediaKind {
+  MEDIA_KIND_UNSPECIFIED = 0;
+  MEDIA_KIND_VIDEO = 1;
+  MEDIA_KIND_AUDIO = 2;
+  MEDIA_KIND_IMAGE_GALLERY = 3;
+  MEDIA_KIND_MULTI_PART = 4;
+}
+
+message MediaAsset {
+  string id = 1;
+  string label = 2;
+  string mime_type = 3;
+  string extension = 4;
+  int64 size_bytes = 5;
+  // Upstream direct CDN URL (usable for 302 or native clients).
+  string direct_url = 6;
+  // Signed Cloudflare Worker stream-proxy URL (/stream, /img, or /hls).
+  string proxy_url = 7;
+  // Whether browsers should default to proxy_url (e.g., Referer/CORS restrictions).
+  bool prefer_proxy = 8;
+}
+
+message ListPlatformsRequest {}
+
+message ListPlatformsResponse {
+  repeated PlatformInfo platforms = 1;
+}
+
+message PlatformInfo {
+  string id = 1;
+  string display_name = 2;
+  string default_region = 3;
+  bool supports_audio = 4;
+  bool supports_images = 5;
+}

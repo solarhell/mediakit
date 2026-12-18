@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package mediakit.v1;
+
+// NodeService is the internal ConnectRPC API exposed by regional worker nodes
+// (e.g., residential tunnel node, overseas fixed-bandwidth node, proxy-pool node).
+// Internal services (Go/Rust) can also call NodeService directly with a Bearer token.
+service NodeService {
+  // ProxyFetch executes an HTTP request from the node's egress IP and returns the raw response.
+  rpc ProxyFetch(ProxyFetchRequest) returns (ProxyFetchResponse);
+
+  // ExtractDlp runs the node's bounded yt-dlp pool against a target URL.
+  rpc ExtractDlp(ExtractDlpRequest) returns (ExtractDlpResponse);
+
+  // RenderPage renders a JS-heavy page via Cloudflare Browser Run (Kitesurf)
+  // or a self-hosted Kitesurf engine.
+  rpc RenderPage(RenderPageRequest) returns (RenderPageResponse);
+
+  // Health reports node region, capabilities, and readiness.
+  rpc Health(HealthRequest) returns (HealthResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message ProxyFetchRequest {
+  string url = 1;
+  string method = 2;
+  map<string, string> headers = 3;
+  bytes body = 4;
+  int32 timeout_ms = 5;
+  bool follow_redirects = 6;
+}
+
+message ProxyFetchResponse {
+  int32 status_code = 1;
+  string final_url = 2;
+  map<string, string> headers = 3;
+  bytes body = 4;
+}
+
+message ExtractDlpRequest {
+  string url = 1;
+  string preferred_quality = 2;
+  int32 timeout_ms = 3;
+}
+
+message ExtractDlpResponse {
+  string extractor = 1;
+  string title = 2;
+  string uploader = 3;
+  string thumbnail_url = 4;
+  int64 duration_seconds = 5;
+  repeated DlpFormat formats = 6;
+}
+
+message DlpFormat {
+  string format_id = 1;
+  string label = 2;
+  string url = 3;
+  string ext = 4;
+  string mime_type = 5;
+  int32 height = 6;
+  int64 filesize = 7;
+  bool has_video = 8;
+  bool has_audio = 9;
+  bool is_hls = 10;
+  map<string, string> http_headers = 11;
+}
+
+message RenderPageRequest {
+  string url = 1;
+  // Optional CSS selector or JS expression to evaluate after load.
+  string wait_selector = 2;
+  int32 timeout_ms = 3;
+}
+
+message RenderPageResponse {
+  int32 status_code = 1;
+  string final_url = 2;
+  string html = 3;
+  string rendered_by = 4; // "kitesurf:cf" or "kitesurf:self_hosted"
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string node_id = 1;
+  string region = 2;
+  bool dlp_available = 3;
+  bool kitesurf_available = 4;
+}
