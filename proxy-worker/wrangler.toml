@@ -1,5 +1,5 @@
 name = "mediakit-stream-proxy"
-main = "build/worker/shim.mjs"
+main = "build/index.js"
 compatibility_date = "2026-03-31"
 
 [build]
