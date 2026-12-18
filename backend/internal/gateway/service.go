@@ -26,13 +26,19 @@ type RegionalNode struct {
 	Token  string
 }
 
+// NodeHealthChecker reports whether a named node is currently healthy.
+type NodeHealthChecker interface {
+	IsHealthy(name string) bool
+}
+
 // Config configures the public MediaService gateway.
 type Config struct {
-	Nodes        []RegionalNode
-	LocalNode    mediakitv1connect.NodeServiceHandler // Optional in-process node for -mode=all
-	ProxyBaseURL string                               // e.g. https://proxy.dl.example.com
-	Signer       *token.Signer                        // Optional AES-256-GCM signer for Worker URLs
-	Logger       *slog.Logger
+	Nodes         []RegionalNode
+	LocalNode     mediakitv1connect.NodeServiceHandler // Optional in-process node for -mode=all
+	HealthChecker NodeHealthChecker                    // Optional controller reconciler
+	ProxyBaseURL  string                               // e.g. https://proxy.dl.example.com
+	Signer        *token.Signer                        // Optional AES-256-GCM signer for Worker URLs
+	Logger        *slog.Logger
 }
 
 // Service implements mediakitv1connect.MediaServiceHandler.
@@ -141,7 +147,7 @@ func (s *Service) parseNativeWithFallback(
 
 	for _, n := range candidates {
 		breakerKey := "native:" + n.Name
-		if s.breaker.IsOpen(breakerKey) {
+		if s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(n.Name) {
 			continue
 		}
 		fetcher := remoteNodeFetcher{node: n}
@@ -302,7 +308,7 @@ func (s *Service) parseRenderedWithFallback(
 	candidates := s.orderNodesForRegion(spec.DefaultRegion)
 	for _, n := range candidates {
 		breakerKey := "render:" + n.Name
-		if s.breaker.IsOpen(breakerKey) {
+		if s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(n.Name) {
 			continue
 		}
 		rpcReq := connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL})
@@ -342,7 +348,7 @@ func (s *Service) extractWithFallback(
 
 	for _, n := range candidates {
 		breakerKey := "dlp:" + n.Name
-		if s.breaker.IsOpen(breakerKey) {
+		if s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(n.Name) {
 			continue
 		}
 		rpcReq := connect.NewRequest(&mediakitv1.ExtractDlpRequest{
@@ -377,6 +383,13 @@ func (s *Service) extractWithFallback(
 		return nil, "", connect.NewError(connect.CodeFailedPrecondition, errors.New("no media nodes configured"))
 	}
 	return nil, "", connect.NewError(connect.CodeUnavailable, fmt.Errorf("all resolvers failed: %w", lastErr))
+}
+
+func (s *Service) isNodeHealthy(name string) bool {
+	if s.cfg.HealthChecker == nil {
+		return true
+	}
+	return s.cfg.HealthChecker.IsHealthy(name)
 }
 
 func (s *Service) orderNodesForRegion(preferredRegion string) []RegionalNode {

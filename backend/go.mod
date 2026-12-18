@@ -6,6 +6,7 @@ require (
 	connectrpc.com/connect v1.18.1
 	github.com/bogdanfinn/fhttp v0.7.3
 	github.com/bogdanfinn/tls-client v1.18.1
+	github.com/cloudflare/tableflip v1.2.3
 	golang.org/x/net v0.59.0
 	google.golang.org/protobuf v1.36.6
 )

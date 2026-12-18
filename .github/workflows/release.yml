@@ -23,8 +23,8 @@ jobs:
       - name: Build static Linux binaries
         run: |
           mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/mediakit-linux-amd64 ./cmd/mediakit
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/mediakit-linux-arm64 ./cmd/mediakit
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" -o dist/mediakit-linux-amd64 ./cmd/mediakit
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" -o dist/mediakit-linux-arm64 ./cmd/mediakit
           (cd dist && sha256sum mediakit-linux-* > SHA256SUMS)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
