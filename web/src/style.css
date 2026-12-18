@@ -93,6 +93,12 @@ body {
   font-size: 0.96rem;
 }
 
+.hero .stats-line {
+  margin-top: 10px;
+  font-size: 0.82rem;
+  color: #79c0ff;
+}
+
 .search-form {
   display: flex;
   gap: 10px;

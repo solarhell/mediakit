@@ -23,6 +23,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/controller"
 	"github.com/solarhell/mediakit/backend/internal/gateway"
 	"github.com/solarhell/mediakit/backend/internal/node"
+	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
 )
 
@@ -42,6 +43,7 @@ func main() {
 		addr            = flag.String("addr", envOr("MEDIAKIT_ADDR", "127.0.0.1:8080"), "main listen address")
 		managementAddr  = flag.String("management-addr", envOr("MEDIAKIT_MANAGEMENT_ADDR", ""), "optional loopback management/status listen address")
 		pidFile         = flag.String("pid-file", envOr("MEDIAKIT_PID_FILE", ""), "optional PID file for tableflip zero-downtime upgrades")
+		dbPath          = flag.String("db-path", envOr("MEDIAKIT_DB_PATH", ""), "optional SQLite path for permanent metadata & stats")
 		nodeID          = flag.String("node-id", envOr("MEDIAKIT_NODE_ID", "local-node"), "node identifier")
 		region          = flag.String("region", envOr("MEDIAKIT_REGION", "default"), "node region tag")
 		corsOrigin      = flag.String("cors-origin", envOr("MEDIAKIT_CORS_ORIGIN", "*"), "Access-Control-Allow-Origin")
@@ -114,10 +116,21 @@ func main() {
 
 	var reconciler *controller.Reconciler
 	var gw *gateway.Service
+	var dbStore *store.Store
 	reconcileCtx, cancelReconcile := context.WithCancel(context.Background())
 	defer cancelReconcile()
 
 	if *mode == "all" || *mode == "gateway" {
+		if *dbPath != "" {
+			var err error
+			dbStore, err = store.Open(*dbPath, logger)
+			if err != nil {
+				logger.Error("failed to open sqlite store", "path", *dbPath, "error", err)
+				os.Exit(1)
+			}
+			logger.Info("opened sqlite metadata store", "path", *dbPath)
+		}
+
 		var signer *token.Signer
 		if secret := os.Getenv("MEDIAKIT_PROXY_SECRET"); secret != "" {
 			var err error
@@ -140,6 +153,7 @@ func main() {
 			LocalNodeID:   *nodeID,
 			LocalRegion:   *region,
 			HealthChecker: reconciler,
+			Store:         dbStore,
 			ProxyBaseURL:  os.Getenv("MEDIAKIT_PROXY_BASE_URL"),
 			Signer:        signer,
 			Logger:        logger,
@@ -174,7 +188,7 @@ func main() {
 			logger.Error("failed to listen on management address", "addr", *managementAddr, "error", err)
 			os.Exit(1)
 		}
-		mgmtMux := buildManagementMux(startedAt, *mode, reconciler, gw)
+		mgmtMux := buildManagementMux(startedAt, *mode, reconciler, gw, dbStore)
 		mgmtSrv = &http.Server{
 			Handler:           mgmtMux,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -203,12 +217,19 @@ func main() {
 	if mgmtSrv != nil {
 		_ = mgmtSrv.Shutdown(shutdownCtx)
 	}
+	if dbStore != nil {
+		_ = dbStore.Close()
+	}
 	logger.Info("mediakit server drained and stopped", "pid", os.Getpid())
 }
 
-func buildManagementMux(startedAt time.Time, mode string, reconciler *controller.Reconciler, gw *gateway.Service) *http.ServeMux {
+func buildManagementMux(startedAt time.Time, mode string, reconciler *controller.Reconciler, gw *gateway.Service, dbStore *store.Store) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+		var statsSummary store.Summary
+		if dbStore != nil {
+			statsSummary, _ = dbStore.Summary(r.Context())
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version":        version,
@@ -218,6 +239,7 @@ func buildManagementMux(startedAt time.Time, mode string, reconciler *controller
 			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
 			"nodes":          reconciler.Snapshot(),
 			"cache":          gw.CacheStats(),
+			"stats":          statsSummary,
 		})
 	})
 	mux.HandleFunc("/reconcile", func(w http.ResponseWriter, r *http.Request) {

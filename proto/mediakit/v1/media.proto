@@ -16,6 +16,11 @@ service MediaService {
   rpc ListPlatforms(ListPlatformsRequest) returns (ListPlatformsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // GetStats returns public parse counts (total, today, unique items) for the homepage badge.
+  rpc GetStats(GetStatsRequest) returns (GetStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message ParseRequest {
@@ -73,4 +78,12 @@ message PlatformInfo {
   string default_region = 3;
   bool supports_audio = 4;
   bool supports_images = 5;
+}
+
+message GetStatsRequest {}
+
+message GetStatsResponse {
+  int64 total_parses = 1;
+  int64 today_parses = 2;
+  int64 unique_items = 3;
 }

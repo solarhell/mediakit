@@ -16,6 +16,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/cache"
 	"github.com/solarhell/mediakit/backend/internal/parsers"
 	"github.com/solarhell/mediakit/backend/internal/platform"
+	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
 )
 
@@ -39,6 +40,7 @@ type Config struct {
 	LocalNodeID   string                               // Identifier for LocalNode (e.g. "wolo-jakarta")
 	LocalRegion   string                               // Region tag for LocalNode (e.g. "overseas")
 	HealthChecker NodeHealthChecker                    // Optional controller reconciler
+	Store         *store.Store                         // Optional SQLite permanent metadata & stats store
 	CacheCapacity int                                  // Max cached parse entries (default 2048)
 	ProxyBaseURL  string                               // e.g. https://proxy.dl.example.com
 	Signer        *token.Signer                        // Optional AES-256-GCM signer for Worker URLs
@@ -101,6 +103,7 @@ func (s *Service) Parse(
 	ctx context.Context,
 	req *connect.Request[mediakitv1.ParseRequest],
 ) (*connect.Response[mediakitv1.ParseResponse], error) {
+	started := time.Now()
 	extractedURL, ok := platform.ExtractURL(req.Msg.GetRawInput())
 	if !ok {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no valid http(s) url found in input"))
@@ -134,16 +137,51 @@ func (s *Service) Parse(
 		return cachedResult{dlp: dlpResp, resolvedBy: resolvedBy}, ttl, nil
 	})
 	if err != nil {
+		errCode := "error"
+		var cerr *connect.Error
+		if errors.As(err, &cerr) {
+			errCode = cerr.Code().String()
+		}
+		s.cfg.Store.RecordParse(nil, store.ParseEvent{
+			Platform:      spec.ID,
+			NormalizedURL: extractedURL,
+			CacheHit:      hit,
+			Success:       false,
+			ErrorCode:     errCode,
+			LatencyMs:     time.Since(started).Milliseconds(),
+		})
 		return nil, err
 	}
 
 	// Mint fresh AES-256-GCM proxy tokens on every response (even on cache hit).
 	var resp *connect.Response[mediakitv1.ParseResponse]
+	var rawCover string
 	if res.native != nil {
 		resp = s.buildNativeResponse(res.native, res.resolvedBy)
+		rawCover = res.native.CoverURL
 	} else {
 		resp = s.buildDlpResponse(spec, extractedURL, res.dlp, res.resolvedBy)
+		rawCover = res.dlp.GetThumbnailUrl()
 	}
+
+	msg := resp.Msg
+	s.cfg.Store.RecordParse(&store.MediaRecord{
+		NormalizedURL:   msg.GetNormalizedUrl(),
+		Platform:        msg.GetPlatform(),
+		Title:           msg.GetTitle(),
+		Author:          msg.GetAuthor(),
+		CoverURL:        rawCover,
+		DurationSeconds: msg.GetDurationSeconds(),
+		Kind:            msg.GetKind().String(),
+	}, store.ParseEvent{
+		Platform:      msg.GetPlatform(),
+		NormalizedURL: msg.GetNormalizedUrl(),
+		ResolvedBy:    res.resolvedBy,
+		CacheHit:      hit,
+		Success:       true,
+		LatencyMs:     time.Since(started).Milliseconds(),
+	})
+
 	if hit {
 		resp.Header().Set("X-Mediakit-Cache", "HIT")
 	} else {
@@ -202,6 +240,23 @@ func (s *Service) ListPlatforms(
 		Platforms: platform.ListProto(),
 	})
 	resp.Header().Set("Cache-Control", "public, max-age=3600")
+	return resp, nil
+}
+
+func (s *Service) GetStats(
+	ctx context.Context,
+	_ *connect.Request[mediakitv1.GetStatsRequest],
+) (*connect.Response[mediakitv1.GetStatsResponse], error) {
+	sum, err := s.cfg.Store.Summary(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	resp := connect.NewResponse(&mediakitv1.GetStatsResponse{
+		TotalParses: sum.TotalParses,
+		TodayParses: sum.TodayParses,
+		UniqueItems: sum.UniqueItems,
+	})
+	resp.Header().Set("Cache-Control", "public, max-age=30")
 	return resp, nil
 }
 

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { mediaClient } from "./client";
 import { trackEvent } from "./analytics";
 import { LegalView, type LegalPage } from "./LegalPages";
-import { MediaKind, type MediaAsset, type ParseResponse, type PlatformInfo } from "./gen/mediakit/v1/media_pb";
+import { MediaKind, type GetStatsResponse, type MediaAsset, type ParseResponse, type PlatformInfo } from "./gen/mediakit/v1/media_pb";
 
 type Lang = "zh" | "en";
 
@@ -162,6 +162,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ParseResponse | null>(null);
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
+  const [stats, setStats] = useState<GetStatsResponse | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
   const [showPreview, setShowPreview] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -185,6 +186,10 @@ export function App() {
     mediaClient
       .listPlatforms({})
       .then((res) => setPlatforms(res.platforms.filter((p) => p.id !== "youtube")))
+      .catch(() => {});
+    mediaClient
+      .getStats({})
+      .then((res) => setStats(res))
       .catch(() => {});
   }, []);
 
@@ -277,6 +282,13 @@ export function App() {
         <span className="eyebrow">{t.eyebrow}</span>
         <h1>{t.headline}</h1>
         <p>{t.subtitle}</p>
+        {stats && stats.totalParses > 0n && (
+          <p className="stats-line">
+            {lang === "zh"
+              ? `已累计完成 ${stats.totalParses.toLocaleString()} 次解析 · 今日 ${stats.todayParses.toLocaleString()} 次`
+              : `${stats.totalParses.toLocaleString()} parses served · ${stats.todayParses.toLocaleString()} today`}
+          </p>
+        )}
       </header>
 
       <form className="search-form" onSubmit={onSubmit}>

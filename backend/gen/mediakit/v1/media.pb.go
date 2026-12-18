@@ -499,6 +499,102 @@ func (x *PlatformInfo) GetSupportsImages() bool {
 	return false
 }
 
+type GetStatsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStatsRequest) Reset() {
+	*x = GetStatsRequest{}
+	mi := &file_mediakit_v1_media_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStatsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStatsRequest) ProtoMessage() {}
+
+func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mediakit_v1_media_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStatsRequest.ProtoReflect.Descriptor instead.
+func (*GetStatsRequest) Descriptor() ([]byte, []int) {
+	return file_mediakit_v1_media_proto_rawDescGZIP(), []int{6}
+}
+
+type GetStatsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TotalParses   int64                  `protobuf:"varint,1,opt,name=total_parses,json=totalParses,proto3" json:"total_parses,omitempty"`
+	TodayParses   int64                  `protobuf:"varint,2,opt,name=today_parses,json=todayParses,proto3" json:"today_parses,omitempty"`
+	UniqueItems   int64                  `protobuf:"varint,3,opt,name=unique_items,json=uniqueItems,proto3" json:"unique_items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStatsResponse) Reset() {
+	*x = GetStatsResponse{}
+	mi := &file_mediakit_v1_media_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStatsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStatsResponse) ProtoMessage() {}
+
+func (x *GetStatsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mediakit_v1_media_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStatsResponse.ProtoReflect.Descriptor instead.
+func (*GetStatsResponse) Descriptor() ([]byte, []int) {
+	return file_mediakit_v1_media_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GetStatsResponse) GetTotalParses() int64 {
+	if x != nil {
+		return x.TotalParses
+	}
+	return 0
+}
+
+func (x *GetStatsResponse) GetTodayParses() int64 {
+	if x != nil {
+		return x.TodayParses
+	}
+	return 0
+}
+
+func (x *GetStatsResponse) GetUniqueItems() int64 {
+	if x != nil {
+		return x.UniqueItems
+	}
+	return 0
+}
+
 var File_mediakit_v1_media_proto protoreflect.FileDescriptor
 
 const file_mediakit_v1_media_proto_rawDesc = "" +
@@ -538,16 +634,22 @@ const file_mediakit_v1_media_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12%\n" +
 	"\x0edefault_region\x18\x03 \x01(\tR\rdefaultRegion\x12%\n" +
 	"\x0esupports_audio\x18\x04 \x01(\bR\rsupportsAudio\x12'\n" +
-	"\x0fsupports_images\x18\x05 \x01(\bR\x0esupportsImages*\x8c\x01\n" +
+	"\x0fsupports_images\x18\x05 \x01(\bR\x0esupportsImages\"\x11\n" +
+	"\x0fGetStatsRequest\"{\n" +
+	"\x10GetStatsResponse\x12!\n" +
+	"\ftotal_parses\x18\x01 \x01(\x03R\vtotalParses\x12!\n" +
+	"\ftoday_parses\x18\x02 \x01(\x03R\vtodayParses\x12!\n" +
+	"\funique_items\x18\x03 \x01(\x03R\vuniqueItems*\x8c\x01\n" +
 	"\tMediaKind\x12\x1a\n" +
 	"\x16MEDIA_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10MEDIA_KIND_VIDEO\x10\x01\x12\x14\n" +
 	"\x10MEDIA_KIND_AUDIO\x10\x02\x12\x1c\n" +
 	"\x18MEDIA_KIND_IMAGE_GALLERY\x10\x03\x12\x19\n" +
-	"\x15MEDIA_KIND_MULTI_PART\x10\x042\xb0\x01\n" +
+	"\x15MEDIA_KIND_MULTI_PART\x10\x042\xfe\x01\n" +
 	"\fMediaService\x12C\n" +
 	"\x05Parse\x12\x19.mediakit.v1.ParseRequest\x1a\x1a.mediakit.v1.ParseResponse\"\x03\x90\x02\x01\x12[\n" +
-	"\rListPlatforms\x12!.mediakit.v1.ListPlatformsRequest\x1a\".mediakit.v1.ListPlatformsResponse\"\x03\x90\x02\x01B\xac\x01\n" +
+	"\rListPlatforms\x12!.mediakit.v1.ListPlatformsRequest\x1a\".mediakit.v1.ListPlatformsResponse\"\x03\x90\x02\x01\x12L\n" +
+	"\bGetStats\x12\x1c.mediakit.v1.GetStatsRequest\x1a\x1d.mediakit.v1.GetStatsResponse\"\x03\x90\x02\x01B\xac\x01\n" +
 	"\x0fcom.mediakit.v1B\n" +
 	"MediaProtoP\x01Z@github.com/solarhell/mediakit/backend/gen/mediakit/v1;mediakitv1\xa2\x02\x03MXX\xaa\x02\vMediakit.V1\xca\x02\vMediakit\\V1\xe2\x02\x17Mediakit\\V1\\GPBMetadata\xea\x02\fMediakit::V1b\x06proto3"
 
@@ -564,7 +666,7 @@ func file_mediakit_v1_media_proto_rawDescGZIP() []byte {
 }
 
 var file_mediakit_v1_media_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_mediakit_v1_media_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_mediakit_v1_media_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_mediakit_v1_media_proto_goTypes = []any{
 	(MediaKind)(0),                // 0: mediakit.v1.MediaKind
 	(*ParseRequest)(nil),          // 1: mediakit.v1.ParseRequest
@@ -573,6 +675,8 @@ var file_mediakit_v1_media_proto_goTypes = []any{
 	(*ListPlatformsRequest)(nil),  // 4: mediakit.v1.ListPlatformsRequest
 	(*ListPlatformsResponse)(nil), // 5: mediakit.v1.ListPlatformsResponse
 	(*PlatformInfo)(nil),          // 6: mediakit.v1.PlatformInfo
+	(*GetStatsRequest)(nil),       // 7: mediakit.v1.GetStatsRequest
+	(*GetStatsResponse)(nil),      // 8: mediakit.v1.GetStatsResponse
 }
 var file_mediakit_v1_media_proto_depIdxs = []int32{
 	0, // 0: mediakit.v1.ParseResponse.kind:type_name -> mediakit.v1.MediaKind
@@ -580,10 +684,12 @@ var file_mediakit_v1_media_proto_depIdxs = []int32{
 	6, // 2: mediakit.v1.ListPlatformsResponse.platforms:type_name -> mediakit.v1.PlatformInfo
 	1, // 3: mediakit.v1.MediaService.Parse:input_type -> mediakit.v1.ParseRequest
 	4, // 4: mediakit.v1.MediaService.ListPlatforms:input_type -> mediakit.v1.ListPlatformsRequest
-	2, // 5: mediakit.v1.MediaService.Parse:output_type -> mediakit.v1.ParseResponse
-	5, // 6: mediakit.v1.MediaService.ListPlatforms:output_type -> mediakit.v1.ListPlatformsResponse
-	5, // [5:7] is the sub-list for method output_type
-	3, // [3:5] is the sub-list for method input_type
+	7, // 5: mediakit.v1.MediaService.GetStats:input_type -> mediakit.v1.GetStatsRequest
+	2, // 6: mediakit.v1.MediaService.Parse:output_type -> mediakit.v1.ParseResponse
+	5, // 7: mediakit.v1.MediaService.ListPlatforms:output_type -> mediakit.v1.ListPlatformsResponse
+	8, // 8: mediakit.v1.MediaService.GetStats:output_type -> mediakit.v1.GetStatsResponse
+	6, // [6:9] is the sub-list for method output_type
+	3, // [3:6] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
 	3, // [3:3] is the sub-list for extension extendee
 	0, // [0:3] is the sub-list for field type_name
@@ -600,7 +706,7 @@ func file_mediakit_v1_media_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mediakit_v1_media_proto_rawDesc), len(file_mediakit_v1_media_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
