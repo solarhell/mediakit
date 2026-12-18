@@ -35,6 +35,8 @@ type NodeHealthChecker interface {
 type Config struct {
 	Nodes         []RegionalNode
 	LocalNode     mediakitv1connect.NodeServiceHandler // Optional in-process node for -mode=all
+	LocalNodeID   string                               // Identifier for LocalNode (e.g. "wolo-jakarta")
+	LocalRegion   string                               // Region tag for LocalNode (e.g. "overseas")
 	HealthChecker NodeHealthChecker                    // Optional controller reconciler
 	ProxyBaseURL  string                               // e.g. https://proxy.dl.example.com
 	Signer        *token.Signer                        // Optional AES-256-GCM signer for Worker URLs
@@ -139,42 +141,104 @@ func (s *Service) ListPlatforms(
 	return resp, nil
 }
 
+type execCandidate struct {
+	name    string
+	region  string
+	isLocal bool
+	remote  *RegionalNode
+}
+
+func (s *Service) planCandidates(preferredRegion string) []execCandidate {
+	candidates := make([]execCandidate, 0, len(s.cfg.Nodes)+1)
+	for i := range s.cfg.Nodes {
+		n := s.cfg.Nodes[i]
+		candidates = append(candidates, execCandidate{
+			name:   n.Name,
+			region: n.Region,
+			remote: &n,
+		})
+	}
+	if s.cfg.LocalNode != nil {
+		localName := s.cfg.LocalNodeID
+		if localName == "" {
+			localName = "local"
+		}
+		candidates = append(candidates, execCandidate{
+			name:    localName,
+			region:  s.cfg.LocalRegion,
+			isLocal: true,
+		})
+	}
+
+	sort.SliceStable(candidates, func(i, j int) bool {
+		si := regionAffinityScore(candidates[i].region, preferredRegion, candidates[i].isLocal)
+		sj := regionAffinityScore(candidates[j].region, preferredRegion, candidates[j].isLocal)
+		return si > sj
+	})
+	return candidates
+}
+
+// regionAffinityScore ranks nodes for a platform's preferred region:
+//   - Exact match (e.g., cn-residential == cn-residential, overseas == overseas): 300 (+10 if local)
+//   - Same geo family (e.g., cn-cloud backup when cn-residential is down): 200 (+10 if local)
+//   - Cross-region fallback (e.g., overseas when all CN nodes are down): 100 (+10 if local)
+func regionAffinityScore(nodeRegion, preferredRegion string, isLocal bool) int {
+	nr := strings.ToLower(strings.TrimSpace(nodeRegion))
+	pr := strings.ToLower(strings.TrimSpace(preferredRegion))
+	score := 100
+	if pr != "" && nr == pr {
+		score = 300
+	} else if sameGeoFamily(nr, pr) {
+		score = 200
+	}
+	if isLocal {
+		score += 10
+	}
+	return score
+}
+
+func sameGeoFamily(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	aCN := a == "cn" || strings.HasPrefix(a, "cn-")
+	bCN := b == "cn" || strings.HasPrefix(b, "cn-")
+	return aCN && bCN
+}
+
 func (s *Service) parseNativeWithFallback(
 	ctx context.Context,
 	spec platform.Spec,
 	targetURL string,
 ) (*parsers.ParsedMedia, string, error) {
-	candidates := s.orderNodesForRegion(spec.DefaultRegion)
+	candidates := s.planCandidates(spec.DefaultRegion)
 	var lastErr error
 
-	for _, n := range candidates {
-		breakerKey := "native:" + n.Name
-		if s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(n.Name) {
+	for _, c := range candidates {
+		breakerKey := "native:" + c.name
+		if !c.isLocal && (s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(c.name)) {
 			continue
 		}
-		fetcher := remoteNodeFetcher{node: n}
+		var fetcher parsers.Fetcher
+		if c.isLocal {
+			fetcher = localNodeFetcher{handler: s.cfg.LocalNode}
+		} else {
+			fetcher = remoteNodeFetcher{node: *c.remote}
+		}
 		media, err := parsers.Parse(ctx, spec.ID, targetURL, fetcher)
 		if err == nil {
-			s.breaker.RecordSuccess(breakerKey)
-			return media, "native:" + n.Name, nil
+			if !c.isLocal {
+				s.breaker.RecordSuccess(breakerKey)
+			}
+			return media, "native:" + c.name, nil
 		}
 		if errors.Is(err, parsers.ErrNoNativeParser) || errors.Is(err, parsers.ErrNotFound) {
 			return nil, "", err
 		}
-		s.breaker.RecordFailure(breakerKey)
-		s.logger.Warn("native parse on remote node failed", "node", n.Name, "platform", spec.ID, "error", err)
-		lastErr = err
-	}
-
-	if s.cfg.LocalNode != nil {
-		fetcher := localNodeFetcher{handler: s.cfg.LocalNode}
-		media, err := parsers.Parse(ctx, spec.ID, targetURL, fetcher)
-		if err == nil {
-			return media, "native:local", nil
+		if !c.isLocal {
+			s.breaker.RecordFailure(breakerKey)
 		}
-		if errors.Is(err, parsers.ErrNoNativeParser) || errors.Is(err, parsers.ErrNotFound) {
-			return nil, "", err
-		}
+		s.logger.Warn("native parse on node failed", "node", c.name, "region", c.region, "platform", spec.ID, "error", err)
 		lastErr = err
 	}
 
@@ -307,33 +371,36 @@ func (s *Service) parseRenderedWithFallback(
 	if spec.ID != "xiaohongshu" && spec.ID != "douyin" {
 		return nil, "", parsers.ErrNoNativeParser
 	}
-	candidates := s.orderNodesForRegion(spec.DefaultRegion)
-	for _, n := range candidates {
-		breakerKey := "render:" + n.Name
-		if s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(n.Name) {
+	candidates := s.planCandidates(spec.DefaultRegion)
+	for _, c := range candidates {
+		breakerKey := "render:" + c.name
+		if !c.isLocal && (s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(c.name)) {
 			continue
 		}
-		rpcReq := connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL})
-		if n.Token != "" {
-			rpcReq.Header().Set("Authorization", "Bearer "+n.Token)
-		}
-		res, err := n.Client.RenderPage(ctx, rpcReq)
-		if err != nil {
-			s.breaker.RecordFailure(breakerKey)
-			continue
-		}
-		s.breaker.RecordSuccess(breakerKey)
-		if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.Msg.GetFinalUrl(), res.Msg.GetHtml()); parseErr == nil {
-			return media, res.Msg.GetRenderedBy() + ":" + n.Name, nil
-		}
-	}
-
-	if s.cfg.LocalNode != nil {
-		res, err := s.cfg.LocalNode.RenderPage(ctx, connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL}))
-		if err == nil {
-			if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.Msg.GetFinalUrl(), res.Msg.GetHtml()); parseErr == nil {
-				return media, res.Msg.GetRenderedBy() + ":local", nil
+		var (
+			res *connect.Response[mediakitv1.RenderPageResponse]
+			err error
+		)
+		if c.isLocal {
+			res, err = s.cfg.LocalNode.RenderPage(ctx, connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL}))
+		} else {
+			rpcReq := connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL})
+			if c.remote.Token != "" {
+				rpcReq.Header().Set("Authorization", "Bearer "+c.remote.Token)
 			}
+			res, err = c.remote.Client.RenderPage(ctx, rpcReq)
+		}
+		if err != nil {
+			if !c.isLocal {
+				s.breaker.RecordFailure(breakerKey)
+			}
+			continue
+		}
+		if !c.isLocal {
+			s.breaker.RecordSuccess(breakerKey)
+		}
+		if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.Msg.GetFinalUrl(), res.Msg.GetHtml()); parseErr == nil {
+			return media, res.Msg.GetRenderedBy() + ":" + c.name, nil
 		}
 	}
 	return nil, "", errors.New("kitesurf render fallback did not yield media")
@@ -345,39 +412,43 @@ func (s *Service) extractWithFallback(
 	targetURL string,
 	preferredQuality string,
 ) (*mediakitv1.ExtractDlpResponse, string, error) {
-	candidates := s.orderNodesForRegion(spec.DefaultRegion)
+	candidates := s.planCandidates(spec.DefaultRegion)
 	var lastErr error
 
-	for _, n := range candidates {
-		breakerKey := "dlp:" + n.Name
-		if s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(n.Name) {
+	for _, c := range candidates {
+		breakerKey := "dlp:" + c.name
+		if !c.isLocal && (s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(c.name)) {
 			continue
 		}
-		rpcReq := connect.NewRequest(&mediakitv1.ExtractDlpRequest{
-			Url:              targetURL,
-			PreferredQuality: preferredQuality,
-		})
-		if n.Token != "" {
-			rpcReq.Header().Set("Authorization", "Bearer "+n.Token)
+		var (
+			res *connect.Response[mediakitv1.ExtractDlpResponse]
+			err error
+		)
+		if c.isLocal {
+			res, err = s.cfg.LocalNode.ExtractDlp(ctx, connect.NewRequest(&mediakitv1.ExtractDlpRequest{
+				Url:              targetURL,
+				PreferredQuality: preferredQuality,
+			}))
+		} else {
+			rpcReq := connect.NewRequest(&mediakitv1.ExtractDlpRequest{
+				Url:              targetURL,
+				PreferredQuality: preferredQuality,
+			})
+			if c.remote.Token != "" {
+				rpcReq.Header().Set("Authorization", "Bearer "+c.remote.Token)
+			}
+			res, err = c.remote.Client.ExtractDlp(ctx, rpcReq)
 		}
-		res, err := n.Client.ExtractDlp(ctx, rpcReq)
 		if err == nil {
-			s.breaker.RecordSuccess(breakerKey)
-			return res.Msg, "yt_dlp:" + n.Name, nil
+			if !c.isLocal {
+				s.breaker.RecordSuccess(breakerKey)
+			}
+			return res.Msg, "yt_dlp:" + c.name, nil
 		}
-		s.breaker.RecordFailure(breakerKey)
-		s.logger.Warn("remote node extract failed", "node", n.Name, "region", n.Region, "error", err)
-		lastErr = err
-	}
-
-	if s.cfg.LocalNode != nil {
-		res, err := s.cfg.LocalNode.ExtractDlp(ctx, connect.NewRequest(&mediakitv1.ExtractDlpRequest{
-			Url:              targetURL,
-			PreferredQuality: preferredQuality,
-		}))
-		if err == nil {
-			return res.Msg, "yt_dlp:local", nil
+		if !c.isLocal {
+			s.breaker.RecordFailure(breakerKey)
 		}
+		s.logger.Warn("node extract failed", "node", c.name, "region", c.region, "error", err)
 		lastErr = err
 	}
 
@@ -392,20 +463,6 @@ func (s *Service) isNodeHealthy(name string) bool {
 		return true
 	}
 	return s.cfg.HealthChecker.IsHealthy(name)
-}
-
-func (s *Service) orderNodesForRegion(preferredRegion string) []RegionalNode {
-	if len(s.cfg.Nodes) == 0 {
-		return nil
-	}
-	ordered := make([]RegionalNode, len(s.cfg.Nodes))
-	copy(ordered, s.cfg.Nodes)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		iMatch := ordered[i].Region == preferredRegion
-		jMatch := ordered[j].Region == preferredRegion
-		return iMatch && !jMatch
-	})
-	return ordered
 }
 
 func (s *Service) buildAssets(spec platform.Spec, title string, formats []*mediakitv1.DlpFormat) []*mediakitv1.MediaAsset {

@@ -1,0 +1,109 @@
+package gateway
+
+import (
+	"context"
+	"testing"
+
+	"connectrpc.com/connect"
+	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
+	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
+)
+
+type stubHealth map[string]bool
+
+func (h stubHealth) IsHealthy(name string) bool {
+	ok, exists := h[name]
+	if !exists {
+		return true
+	}
+	return ok
+}
+
+type dummyLocalNode struct {
+	mediakitv1connect.UnimplementedNodeServiceHandler
+}
+
+func (dummyLocalNode) ExtractDlp(
+	_ context.Context,
+	_ *connect.Request[mediakitv1.ExtractDlpRequest],
+) (*connect.Response[mediakitv1.ExtractDlpResponse], error) {
+	return connect.NewResponse(&mediakitv1.ExtractDlpResponse{
+		Title: "from-local-overseas",
+		Formats: []*mediakitv1.DlpFormat{
+			{FormatId: "1", Url: "https://cdn.example.com/v.mp4", Ext: "mp4", HasVideo: true, HasAudio: true},
+		},
+	}), nil
+}
+
+type failRemoteClient struct {
+	mediakitv1connect.NodeServiceClient
+	called int
+}
+
+func (f *failRemoteClient) ExtractDlp(
+	_ context.Context,
+	_ *connect.Request[mediakitv1.ExtractDlpRequest],
+) (*connect.Response[mediakitv1.ExtractDlpResponse], error) {
+	f.called++
+	return nil, connect.NewError(connect.CodeUnavailable, nil)
+}
+
+func TestPlanCandidatesRegionAffinity(t *testing.T) {
+	svc := NewService(Config{
+		LocalNode:   dummyLocalNode{},
+		LocalNodeID: "wolo-jakarta",
+		LocalRegion: "overseas",
+		Nodes: []RegionalNode{
+			{Name: "cn-shanghai", Region: "cn-cloud"},
+			{Name: "cn-lab", Region: "cn-residential"},
+			{Name: "hk-proxy", Region: "overseas"},
+		},
+	})
+
+	// 1. Overseas platform: local overseas node wins over remote overseas, CN nodes last.
+	overseas := svc.planCandidates("overseas")
+	gotOverseas := []string{overseas[0].name, overseas[1].name, overseas[2].name, overseas[3].name}
+	wantOverseas := []string{"wolo-jakarta", "hk-proxy", "cn-shanghai", "cn-lab"}
+	for i := range wantOverseas {
+		if gotOverseas[i] != wantOverseas[i] {
+			t.Fatalf("overseas order mismatch: got %v, want %v", gotOverseas, wantOverseas)
+		}
+	}
+
+	// 2. CN residential platform: exact cn-residential -> cn-cloud same geo family -> overseas fallback.
+	cn := svc.planCandidates("cn-residential")
+	gotCN := []string{cn[0].name, cn[1].name, cn[2].name, cn[3].name}
+	wantCN := []string{"cn-lab", "cn-shanghai", "wolo-jakarta", "hk-proxy"}
+	for i := range wantCN {
+		if gotCN[i] != wantCN[i] {
+			t.Fatalf("cn-residential order mismatch: got %v, want %v", gotCN, wantCN)
+		}
+	}
+}
+
+func TestLabCompleteOutageGracefulFallback(t *testing.T) {
+	labClient := &failRemoteClient{}
+	svc := NewService(Config{
+		LocalNode:     dummyLocalNode{},
+		LocalNodeID:   "wolo-jakarta",
+		LocalRegion:   "overseas",
+		HealthChecker: stubHealth{"cn-lab": false}, // Simulate lab completely down
+		Nodes: []RegionalNode{
+			{Name: "cn-lab", Region: "cn-residential", Client: labClient},
+		},
+	})
+
+	// Even when lab is marked unhealthy, gateway skips cn-lab (0 calls) and falls back cleanly to local node.
+	resp, err := svc.Parse(context.Background(), connect.NewRequest(&mediakitv1.ParseRequest{
+		RawInput: "https://example.com/some-video",
+	}))
+	if err != nil {
+		t.Fatalf("expected graceful fallback when lab is down, got error: %v", err)
+	}
+	if labClient.called != 0 {
+		t.Fatalf("expected unhealthy cn-lab to be skipped immediately, got %d calls", labClient.called)
+	}
+	if resp.Msg.GetResolvedBy() != "yt_dlp:wolo-jakarta" {
+		t.Fatalf("expected fallback to wolo-jakarta, got %s", resp.Msg.GetResolvedBy())
+	}
+}

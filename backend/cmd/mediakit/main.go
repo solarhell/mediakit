@@ -136,6 +136,8 @@ func main() {
 		gw := gateway.NewService(gateway.Config{
 			Nodes:         remoteNodes,
 			LocalNode:     localNode,
+			LocalNodeID:   *nodeID,
+			LocalRegion:   *region,
 			HealthChecker: reconciler,
 			ProxyBaseURL:  os.Getenv("MEDIAKIT_PROXY_BASE_URL"),
 			Signer:        signer,
