@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
+	"github.com/solarhell/mediakit/backend/internal/breaker"
 	"github.com/solarhell/mediakit/backend/internal/parsers"
 	"github.com/solarhell/mediakit/backend/internal/platform"
 	"github.com/solarhell/mediakit/backend/internal/token"
@@ -35,8 +37,9 @@ type Config struct {
 
 // Service implements mediakitv1connect.MediaServiceHandler.
 type Service struct {
-	cfg    Config
-	logger *slog.Logger
+	cfg     Config
+	breaker *breaker.Breaker
+	logger  *slog.Logger
 }
 
 func NewService(cfg Config) *Service {
@@ -44,7 +47,11 @@ func NewService(cfg Config) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{cfg: cfg, logger: logger}
+	return &Service{
+		cfg:     cfg,
+		breaker: breaker.New(3, 60*time.Second),
+		logger:  logger,
+	}
 }
 
 func (s *Service) Parse(
@@ -62,7 +69,12 @@ func (s *Service) Parse(
 	if nativeMedia, resolvedBy, err := s.parseNativeWithFallback(ctx, spec, extractedURL); err == nil {
 		return s.buildNativeResponse(nativeMedia, resolvedBy), nil
 	} else if !errors.Is(err, parsers.ErrNoNativeParser) {
-		s.logger.Warn("native parser failed, falling back to yt-dlp", "platform", spec.ID, "error", err)
+		s.logger.Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", err)
+
+		// 1.5 Try JS rendering fallback via Cloudflare Kitesurf / self-hosted Kitesurf.
+		if renderedMedia, renderedBy, renderErr := s.parseRenderedWithFallback(ctx, spec, extractedURL); renderErr == nil {
+			return s.buildNativeResponse(renderedMedia, renderedBy), nil
+		}
 	}
 
 	// 2. Fallback to yt-dlp across regional nodes.
@@ -128,14 +140,20 @@ func (s *Service) parseNativeWithFallback(
 	var lastErr error
 
 	for _, n := range candidates {
+		breakerKey := "native:" + n.Name
+		if s.breaker.IsOpen(breakerKey) {
+			continue
+		}
 		fetcher := remoteNodeFetcher{node: n}
 		media, err := parsers.Parse(ctx, spec.ID, targetURL, fetcher)
 		if err == nil {
+			s.breaker.RecordSuccess(breakerKey)
 			return media, "native:" + n.Name, nil
 		}
 		if errors.Is(err, parsers.ErrNoNativeParser) {
 			return nil, "", err
 		}
+		s.breaker.RecordFailure(breakerKey)
 		s.logger.Warn("native parse on remote node failed", "node", n.Name, "platform", spec.ID, "error", err)
 		lastErr = err
 	}
@@ -273,6 +291,46 @@ func (f localNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (
 	}, nil
 }
 
+func (s *Service) parseRenderedWithFallback(
+	ctx context.Context,
+	spec platform.Spec,
+	targetURL string,
+) (*parsers.ParsedMedia, string, error) {
+	if spec.ID != "xiaohongshu" && spec.ID != "douyin" {
+		return nil, "", parsers.ErrNoNativeParser
+	}
+	candidates := s.orderNodesForRegion(spec.DefaultRegion)
+	for _, n := range candidates {
+		breakerKey := "render:" + n.Name
+		if s.breaker.IsOpen(breakerKey) {
+			continue
+		}
+		rpcReq := connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL})
+		if n.Token != "" {
+			rpcReq.Header().Set("Authorization", "Bearer "+n.Token)
+		}
+		res, err := n.Client.RenderPage(ctx, rpcReq)
+		if err != nil {
+			s.breaker.RecordFailure(breakerKey)
+			continue
+		}
+		s.breaker.RecordSuccess(breakerKey)
+		if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.Msg.GetFinalUrl(), res.Msg.GetHtml()); parseErr == nil {
+			return media, res.Msg.GetRenderedBy() + ":" + n.Name, nil
+		}
+	}
+
+	if s.cfg.LocalNode != nil {
+		res, err := s.cfg.LocalNode.RenderPage(ctx, connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL}))
+		if err == nil {
+			if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.Msg.GetFinalUrl(), res.Msg.GetHtml()); parseErr == nil {
+				return media, res.Msg.GetRenderedBy() + ":local", nil
+			}
+		}
+	}
+	return nil, "", errors.New("kitesurf render fallback did not yield media")
+}
+
 func (s *Service) extractWithFallback(
 	ctx context.Context,
 	spec platform.Spec,
@@ -283,6 +341,10 @@ func (s *Service) extractWithFallback(
 	var lastErr error
 
 	for _, n := range candidates {
+		breakerKey := "dlp:" + n.Name
+		if s.breaker.IsOpen(breakerKey) {
+			continue
+		}
 		rpcReq := connect.NewRequest(&mediakitv1.ExtractDlpRequest{
 			Url:              targetURL,
 			PreferredQuality: preferredQuality,
@@ -292,8 +354,10 @@ func (s *Service) extractWithFallback(
 		}
 		res, err := n.Client.ExtractDlp(ctx, rpcReq)
 		if err == nil {
+			s.breaker.RecordSuccess(breakerKey)
 			return res.Msg, "yt_dlp:" + n.Name, nil
 		}
+		s.breaker.RecordFailure(breakerKey)
 		s.logger.Warn("remote node extract failed", "node", n.Name, "region", n.Region, "error", err)
 		lastErr = err
 	}

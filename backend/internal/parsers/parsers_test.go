@@ -124,3 +124,34 @@ func TestParseXiaohongshuImageAndVideo(t *testing.T) {
 		t.Fatalf("unexpected xhs video: %+v", gotVid)
 	}
 }
+
+func TestParseX(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		if !strings.Contains(req.URL, "api.fxtwitter.com/i/status/1890000000000000001") {
+			t.Fatalf("unexpected fxtwitter url: %s", req.URL)
+		}
+		return &FetchResponse{
+			StatusCode: 200,
+			FinalURL:   req.URL,
+			Body: []byte(`{
+				"code": 200,
+				"tweet": {
+					"id": "1890000000000000001",
+					"text": "Hello from X",
+					"author": {"name": "Alice", "screen_name": "alice"},
+					"media": {
+						"videos": [{"url": "https://video.twimg.com/ext_tw_video/demo.mp4", "thumbnail_url": "https://pbs.twimg.com/thumb.jpg", "duration": 12.5, "height": 1080}]
+					}
+				}
+			}`),
+		}, nil
+	}}
+
+	got, err := Parse(context.Background(), "x", "https://x.com/alice/status/1890000000000000001", fetcher)
+	if err != nil {
+		t.Fatalf("Parse x failed: %v", err)
+	}
+	if got.Platform != "x" || got.Title != "Hello from X" || len(got.Assets) != 1 || got.Assets[0].Label != "1080p MP4" {
+		t.Fatalf("unexpected x result: %+v", got)
+	}
+}

@@ -1,0 +1,8 @@
+# Example cloudflared config for a NAT/residential regional node (e.g. home lab LXC)
+tunnel: replace-with-tunnel-uuid
+credentials-file: /etc/cloudflared/tunnel.json
+
+ingress:
+  - hostname: cn-node.example.com
+    service: http://127.0.0.1:8081
+  - service: http_status:404

@@ -68,6 +68,26 @@ func Parse(ctx context.Context, platformID, rawURL string, fetcher Fetcher) (*Pa
 		return parseDouyin(ctx, rawURL, fetcher)
 	case "xiaohongshu":
 		return parseXiaohongshu(ctx, rawURL, fetcher)
+	case "x":
+		return parseX(ctx, rawURL, fetcher)
+	default:
+		return nil, ErrNoNativeParser
+	}
+}
+
+// ParseRenderedHTML parses HTML obtained from a JS-rendering fallback (e.g., Cloudflare Kitesurf).
+func ParseRenderedHTML(platformID, finalURL, html string) (*ParsedMedia, error) {
+	switch platformID {
+	case "xiaohongshu":
+		return parseXiaohongshuHTML(finalURL, html)
+	case "douyin":
+		awemeID := extractDouyinID(finalURL)
+		if awemeID != "" {
+			if parsed, ok := parseDouyinRouterData(awemeID, html); ok {
+				return parsed, nil
+			}
+		}
+		return nil, errors.New("douyin: rendered html missing router data")
 	default:
 		return nil, ErrNoNativeParser
 	}
