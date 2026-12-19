@@ -8,6 +8,7 @@ import (
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
 	"github.com/solarhell/mediakit/backend/internal/platform"
+	"github.com/solarhell/mediakit/backend/internal/store"
 )
 
 type stubHealth map[string]bool
@@ -112,5 +113,50 @@ func TestLabCompleteOutageGracefulFallback(t *testing.T) {
 	}
 	if resp.Msg.GetResolvedBy() != "yt_dlp:wolo-jakarta" {
 		t.Fatalf("expected fallback to wolo-jakarta, got %s", resp.Msg.GetResolvedBy())
+	}
+}
+
+func TestParseAndGetMediaRoundTrip(t *testing.T) {
+	st, err := store.Open(":memory:", nil)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	svc := NewService(Config{
+		LocalNode:   dummyLocalNode{},
+		LocalNodeID: "wolo-jakarta",
+		LocalRegion: "overseas",
+		Store:       st,
+	})
+
+	parsed, err := svc.Parse(context.Background(), connect.NewRequest(&mediakitv1.ParseRequest{
+		RawInput: "https://example.com/clip/42",
+	}))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	shortID := parsed.Msg.GetShortId()
+	if len(shortID) != 10 {
+		t.Fatalf("expected 10-char short_id, got %q", shortID)
+	}
+
+	loaded, err := svc.GetMedia(context.Background(), connect.NewRequest(&mediakitv1.GetMediaRequest{
+		ShortId: shortID,
+	}))
+	if err != nil {
+		t.Fatalf("GetMedia failed: %v", err)
+	}
+	if loaded.Msg.GetShortId() != shortID || loaded.Msg.GetTitle() != "from-local-overseas" {
+		t.Fatalf("unexpected GetMedia response: %+v", loaded.Msg)
+	}
+	if loaded.Header().Get("X-Mediakit-Cache") != "HIT" {
+		t.Fatalf("expected GetMedia to hit gateway cache, got %q", loaded.Header().Get("X-Mediakit-Cache"))
+	}
+
+	if _, err := svc.GetMedia(context.Background(), connect.NewRequest(&mediakitv1.GetMediaRequest{
+		ShortId: "doesnotexist",
+	})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("expected NotFound for unknown short_id, got %v", err)
 	}
 }

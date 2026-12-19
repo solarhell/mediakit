@@ -7,7 +7,7 @@ import {
   SUPPORTED_LANGS,
   type Lang
 } from "./i18n";
-import { buildRoutePath, LEGAL_PAGES, SEO_PLATFORMS, type ParsedRoute } from "./routes";
+import { buildItemPath, buildRoutePath, LEGAL_PAGES, SEO_PLATFORMS, type ParsedRoute } from "./routes";
 
 export interface HreflangLink {
   hreflang: string;
@@ -20,6 +20,7 @@ export interface SeoMeta {
   canonical: string;
   htmlLang: string;
   ogLocale: string;
+  robots?: string;
   alternates: HreflangLink[];
   jsonLd: Record<string, unknown>[];
 }
@@ -39,6 +40,9 @@ export function normalizeSiteUrl(raw?: string): string {
 }
 
 function buildAlternates(route: ParsedRoute, base: string): HreflangLink[] {
+  if (route.page === "item") {
+    return [];
+  }
   if (route.page === "home") {
     return [
       ...SUPPORTED_LANGS.map((l) => ({ hreflang: hreflangCode(l), href: `${base}/${l}` })),
@@ -67,12 +71,30 @@ export function buildSeoMeta(
   route: ParsedRoute,
   lang: Lang,
   t: TFunction,
-  rawSiteUrl?: string
+  rawSiteUrl?: string,
+  itemTitle?: string
 ): SeoMeta {
   const base = normalizeSiteUrl(rawSiteUrl);
   const alternates = buildAlternates(route, base);
   const htmlLang = htmlLangCode(lang);
   const ogLocale = ogLocaleCode(lang);
+
+  if (route.page === "item") {
+    const cleanTitle = (itemTitle || "").trim();
+    const title = cleanTitle ? `${cleanTitle} | MediaKit` : "MediaKit";
+    const description = t("seo.homeDescription");
+    const canonical = `${base}${buildItemPath(route.platform, route.shortId)}`;
+    return {
+      title,
+      description,
+      canonical,
+      htmlLang,
+      ogLocale,
+      robots: "noindex, nofollow",
+      alternates: [],
+      jsonLd: []
+    };
+  }
 
   if (route.page === "home") {
     const title = t("seo.homeTitle");
@@ -219,12 +241,18 @@ function serializeJsonLd(blocks: Record<string, unknown>[]): string {
 export function renderSeoHeadTags(meta: SeoMeta): string {
   const lines: string[] = [
     `<title>${escapeHtml(meta.title)}</title>`,
-    `<meta name="description" content="${escapeHtml(meta.description)}" />`,
-    `<link rel="canonical" href="${escapeHtml(meta.canonical)}" />`,
-    ...meta.alternates.map(
-      (alt) =>
-        `<link rel="alternate" hreflang="${escapeHtml(alt.hreflang)}" href="${escapeHtml(alt.href)}" />`
-    ),
+    `<meta name="description" content="${escapeHtml(meta.description)}" />`
+  ];
+  if (meta.robots) {
+    lines.push(`<meta name="robots" content="${escapeHtml(meta.robots)}" />`);
+  }
+  lines.push(`<link rel="canonical" href="${escapeHtml(meta.canonical)}" />`);
+  for (const alt of meta.alternates) {
+    lines.push(
+      `<link rel="alternate" hreflang="${escapeHtml(alt.hreflang)}" href="${escapeHtml(alt.href)}" />`
+    );
+  }
+  lines.push(
     `<meta property="og:type" content="website" />`,
     `<meta property="og:site_name" content="MediaKit" />`,
     `<meta property="og:locale" content="${escapeHtml(meta.ogLocale)}" />`,
@@ -233,9 +261,13 @@ export function renderSeoHeadTags(meta: SeoMeta): string {
     `<meta property="og:url" content="${escapeHtml(meta.canonical)}" />`,
     `<meta name="twitter:card" content="summary" />`,
     `<meta name="twitter:title" content="${escapeHtml(meta.title)}" />`,
-    `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
-    `<script id="mediakit-jsonld" type="application/ld+json">${serializeJsonLd(meta.jsonLd)}</script>`
-  ];
+    `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`
+  );
+  if (meta.jsonLd.length > 0) {
+    lines.push(
+      `<script id="mediakit-jsonld" type="application/ld+json">${serializeJsonLd(meta.jsonLd)}</script>`
+    );
+  }
   return lines.join("\n    ");
 }
 
@@ -255,6 +287,11 @@ export function applySeoMetaToDocument(meta: SeoMeta): void {
   document.title = meta.title;
 
   upsertMeta("name", "description", meta.description);
+  if (meta.robots) {
+    upsertMeta("name", "robots", meta.robots);
+  } else {
+    document.head.querySelector('meta[name="robots"]')?.remove();
+  }
   upsertMeta("property", "og:locale", meta.ogLocale);
   upsertMeta("property", "og:title", meta.title);
   upsertMeta("property", "og:description", meta.description);
@@ -281,9 +318,13 @@ export function applySeoMetaToDocument(meta: SeoMeta): void {
     document.head.appendChild(link);
   }
 
-  let script = document.getElementById("mediakit-jsonld") as HTMLScriptElement | null;
-  if (!script) {
-    script = document.createElement("script");
+  const existingScript = document.getElementById("mediakit-jsonld") as HTMLScriptElement | null;
+  if (meta.jsonLd.length === 0) {
+    existingScript?.remove();
+    return;
+  }
+  const script = existingScript ?? document.createElement("script");
+  if (!existingScript) {
     script.id = "mediakit-jsonld";
     script.type = "application/ld+json";
     document.head.appendChild(script);

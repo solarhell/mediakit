@@ -317,8 +317,15 @@ body {
   color: #8b949e;
 }
 
-.preview-toggle {
+.meta-actions {
   margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.preview-toggle {
   padding: 5px 12px;
   border-radius: 8px;
   border: 1px solid #30363d;
@@ -328,19 +335,133 @@ body {
   cursor: pointer;
 }
 
+.preview-toggle:hover {
+  border-color: #58a6ff;
+}
+
+.share-btn {
+  padding: 5px 12px;
+  font-size: 0.84rem;
+}
+
+.loading-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 20px;
+  color: #8b949e;
+  font-size: 0.92rem;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(121, 192, 255, 0.25);
+  border-top-color: #58a6ff;
+  animation: mediakit-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.spinner.sm {
+  width: 14px;
+  height: 14px;
+}
+
+@keyframes mediakit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .player-wrap {
   margin-top: 16px;
 }
 
-.video-player {
-  width: 100%;
-  max-height: 420px;
-  border-radius: 10px;
+.player-stage {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
   background: #000;
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.video-player {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+  background: #000;
+}
+
+.player-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(13, 17, 23, 0.86);
+  border: 1px solid rgba(88, 166, 255, 0.35);
+  color: #e6edf3;
+  font-size: 0.84rem;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+}
+
+.player-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  background: rgba(13, 17, 23, 0.92);
+  color: #ff7b72;
+  font-size: 0.9rem;
+}
+
+.player-error p {
+  margin: 0;
+}
+
+.player-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.player-error-actions .btn-dl {
+  flex: 0 0 auto;
+  padding: 6px 14px;
 }
 
 .audio-player {
   width: 100%;
+}
+
+.audio-status {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #8b949e;
+}
+
+.audio-status.error {
+  color: #ff7b72;
 }
 
 .assets {

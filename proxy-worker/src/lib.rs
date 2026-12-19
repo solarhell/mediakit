@@ -104,9 +104,13 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .and_then(|u| u.host_str().map(|s| s.to_string()))
         .unwrap_or_default();
 
+    let inline = url
+        .query_pairs()
+        .any(|(k, v)| k == "inline" && (v == "1" || v.eq_ignore_ascii_case("true")));
+
     let result = match path.as_str() {
-        "/stream" => proxy_binary(&req, &payload, false).await,
-        "/img" => proxy_binary(&req, &payload, true).await,
+        "/stream" => proxy_binary(&req, &payload, false, inline).await,
+        "/img" => proxy_binary(&req, &payload, true, true).await,
         "/hls" => proxy_hls(&url, &secret, &payload).await,
         _ => Response::error("Not Found", 404),
     };
@@ -143,7 +147,12 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 }
 
-async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> Result<Response> {
+async fn proxy_binary(
+    req: &Request,
+    payload: &TokenPayload,
+    is_image: bool,
+    inline: bool,
+) -> Result<Response> {
     let headers = build_upstream_headers(req, payload)?;
     let mut init = RequestInit::new();
     init.with_method(req.method());
@@ -153,6 +162,7 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
     let upstream_resp = Fetch::Request(upstream_req).send().await?;
 
     let resp_headers = Headers::new();
+    let mut has_accept_ranges = false;
     for header_name in [
         "content-type",
         "content-length",
@@ -162,6 +172,9 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
         "last-modified",
     ] {
         if let Ok(Some(val)) = upstream_resp.headers().get(header_name) {
+            if header_name == "accept-ranges" {
+                has_accept_ranges = true;
+            }
             resp_headers.set(header_name, &val)?;
         }
     }
@@ -169,13 +182,22 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
     if is_image {
         resp_headers.set("cache-control", "public, max-age=86400")?;
     } else {
-        resp_headers.set("cache-control", "private, max-age=300")?;
-        if !payload.filename.is_empty() {
-            let encoded = percent_encode_filename(&payload.filename);
-            resp_headers.set(
-                "content-disposition",
-                &format!("attachment; filename*=UTF-8''{encoded}"),
-            )?;
+        let status = upstream_resp.status_code();
+        if !has_accept_ranges && (status == 200 || status == 206) {
+            resp_headers.set("accept-ranges", "bytes")?;
+        }
+        if inline {
+            resp_headers.set("cache-control", "public, max-age=300")?;
+            resp_headers.set("content-disposition", "inline")?;
+        } else {
+            resp_headers.set("cache-control", "private, max-age=300")?;
+            if !payload.filename.is_empty() {
+                let encoded = percent_encode_filename(&payload.filename);
+                resp_headers.set(
+                    "content-disposition",
+                    &format!("attachment; filename*=UTF-8''{encoded}"),
+                )?;
+            }
         }
     }
 
@@ -279,9 +301,10 @@ fn with_cors(mut resp: Response) -> Response {
     let _ = resp
         .headers_mut()
         .set("access-control-allow-headers", "Range, X-Request-ID, traceparent");
-    let _ = resp
-        .headers_mut()
-        .set("access-control-expose-headers", "X-Request-ID, X-Trace-ID");
+    let _ = resp.headers_mut().set(
+        "access-control-expose-headers",
+        "Content-Range, Content-Length, Accept-Ranges, X-Request-ID, X-Trace-ID",
+    );
     resp
 }
 

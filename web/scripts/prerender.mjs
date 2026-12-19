@@ -27,10 +27,14 @@ async function main() {
   const routes = getAllPrerenderPaths();
   for (const routePath of routes) {
     const { htmlLang, headTags, appHtml } = renderRoute(routePath, siteUrl);
+    const normalizedRoute = routePath === "/" ? "/" : routePath.replace(/\/+$/, "");
     const html = template
       .replace(/<html lang="[^"]*">/, `<html lang="${htmlLang}">`)
       .replace("<!--SEO_HEAD-->", () => headTags)
-      .replace("<!--APP_HTML-->", () => appHtml);
+      .replace(
+        '<div id="root"><!--APP_HTML--></div>',
+        () => `<div id="root" data-ssr-path="${normalizedRoute}">${appHtml}</div>`
+      );
 
     const outFile =
       routePath === "/"

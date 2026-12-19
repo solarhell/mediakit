@@ -21,6 +21,12 @@ service MediaService {
   rpc GetStats(GetStatsRequest) returns (GetStatsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // GetMedia resolves a previously parsed media item by its permanent short_id.
+  // Serves from gateway cache when warm, or transparently refreshes upstream links when expired.
+  rpc GetMedia(GetMediaRequest) returns (ParseResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message ParseRequest {
@@ -46,6 +52,13 @@ message ParseResponse {
   repeated MediaPage pages = 10;
   // 1-based active part index matching pages[].index (0 if single-part).
   int32 active_page = 11;
+  // Deterministic permanent short identifier used for shareable /item/{platform}/{short_id} links.
+  string short_id = 12;
+}
+
+message GetMediaRequest {
+  string short_id = 1;
+  string preferred_quality = 2;
 }
 
 message MediaPage {

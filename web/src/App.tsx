@@ -1,6 +1,6 @@
-import { FormEvent, type MouseEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { mediaClient } from "./client";
 import { trackEvent } from "./analytics";
 import { LegalView } from "./LegalPages";
@@ -14,6 +14,7 @@ import {
   type Lang
 } from "./i18n";
 import {
+  buildItemPath,
   buildRoutePath,
   parseRoute,
   SEO_PLATFORMS,
@@ -36,6 +37,8 @@ import {
 } from "./gen/mediakit/v1/media_pb";
 
 const DEFAULT_VISIBLE_HISTORY = 8;
+
+type MediaPlayerState = "idle" | "loading" | "buffering" | "playing" | "error";
 
 interface AppProps {
   initialPath?: string;
@@ -72,6 +75,15 @@ function resolveHref(asset: MediaAsset): string {
     : asset.directUrl || asset.proxyUrl;
 }
 
+function resolvePreviewHref(asset: MediaAsset): string {
+  const href = resolveHref(asset);
+  if (!href) return href;
+  if (href.includes("/stream?") && !href.includes("inline=")) {
+    return `${href}&inline=1`;
+  }
+  return href;
+}
+
 function isPlainLeftClick(e: MouseEvent<HTMLAnchorElement>): boolean {
   return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
@@ -89,6 +101,7 @@ export function App({ initialPath }: AppProps) {
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingItem, setLoadingItem] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ParseResponse | null>(null);
   const [stats, setStats] = useState<GetStatsResponse | null>(null);
@@ -98,9 +111,12 @@ export function App({ initialPath }: AppProps) {
   const [historyQuery, setHistoryQuery] = useState("");
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [mediaState, setMediaState] = useState<MediaPlayerState>("idle");
+  const [mediaRetryNonce, setMediaRetryNonce] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const loadedShortIdRef = useRef<string | null>(null);
 
-  // Sync preferred browser language on unprefixed routes (e.g. "/") after hydration.
+  // Sync preferred browser language on unprefixed routes (e.g. "/" or "/item/...") after hydration.
   useEffect(() => {
     if (route.lang === null) {
       const preferred = detectPreferredBrowserLang();
@@ -124,6 +140,13 @@ export function App({ initialPath }: AppProps) {
     const onPop = () => {
       const next = parseRoute(window.location.pathname);
       setRoute(next);
+      if (next.page !== "item") {
+        loadedShortIdRef.current = null;
+        setResult(null);
+        setError(null);
+        setShowPreview(false);
+        setMediaState("idle");
+      }
       if (next.lang) {
         void i18n.changeLanguage(next.lang);
       }
@@ -141,11 +164,77 @@ export function App({ initialPath }: AppProps) {
     };
   }, [i18n]);
 
-  // Keep <title>, <meta>, canonical, hreflang, and JSON-LD in sync during SPA transitions.
+  // Resolve /item/{platform}/{shortId} automatically on direct load, refresh, or history navigation.
   useEffect(() => {
-    const meta = buildSeoMeta(route, lang, t, import.meta.env.VITE_SITE_URL);
+    if (route.page !== "item") {
+      setLoadingItem(false);
+      return;
+    }
+    if (loadedShortIdRef.current === route.shortId && result?.shortId === route.shortId) {
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingItem(true);
+    setError(null);
+    setShowPreview(false);
+    setMediaState("idle");
+
+    mediaClient
+      .getMedia({ shortId: route.shortId })
+      .then((resp) => {
+        if (cancelled) return;
+        loadedShortIdRef.current = resp.shortId || route.shortId;
+        setResult(resp);
+        if (resp.normalizedUrl) {
+          setInput(resp.normalizedUrl);
+        }
+        // Normalize URL to canonical /item/{platform}/{shortId} (no language prefix).
+        const canonicalItemPath = buildItemPath(resp.platform, resp.shortId || route.shortId);
+        if (typeof window !== "undefined" && window.location.pathname !== canonicalItemPath) {
+          window.history.replaceState({}, "", canonicalItemPath);
+          setRoute({
+            page: "item",
+            platform: resp.platform,
+            shortId: resp.shortId || route.shortId,
+            lang: null
+          });
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setResult(null);
+        if (err instanceof ConnectError && err.code === Code.NotFound) {
+          setError(t("common.itemNotFound"));
+          return;
+        }
+        let msg = err instanceof Error ? err.message : String(err);
+        if (err instanceof ConnectError) {
+          const reqId = err.metadata.get("x-request-id") || err.metadata.get("x-trace-id");
+          if (reqId) msg = `${msg} (Ref: ${reqId})`;
+        }
+        setError(msg);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingItem(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [route, result?.shortId, t]);
+
+  // Keep <title>, <meta>, robots, canonical, hreflang, and JSON-LD in sync during SPA transitions.
+  useEffect(() => {
+    const meta = buildSeoMeta(
+      route,
+      lang,
+      t,
+      import.meta.env.VITE_SITE_URL,
+      route.page === "item" ? result?.title : undefined
+    );
     applySeoMetaToDocument(meta);
-  }, [route, lang, t]);
+  }, [route, lang, t, result?.title]);
 
   function navigateTo(nextPath: string, nextLang?: Lang) {
     if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
@@ -156,10 +245,12 @@ export function App({ initialPath }: AppProps) {
     if (nextLang && nextLang !== lang) {
       void i18n.changeLanguage(nextLang);
     }
-    if (parsed.page !== "home" || route.page !== "home") {
+    if (parsed.page !== "item") {
+      loadedShortIdRef.current = null;
       setResult(null);
       setError(null);
       setShowPreview(false);
+      setMediaState("idle");
     }
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -177,11 +268,15 @@ export function App({ initialPath }: AppProps) {
   function selectLang(next: Lang) {
     persistLang(next);
     void i18n.changeLanguage(next);
-    const nextPath = buildRoutePath(route, next);
-    if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
-      window.history.pushState({}, "", nextPath);
+    // Keep "/" and "/item/{platform}/{id}" clean without adding a /zh/ prefix.
+    // Only rewrite URL when the user is on an explicitly language-prefixed SEO route.
+    if (route.lang !== null && route.page !== "item") {
+      const nextPath = buildRoutePath(route, next);
+      if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
+        window.history.pushState({}, "", nextPath);
+      }
+      setRoute(parseRoute(nextPath));
     }
-    setRoute(parseRoute(nextPath));
   }
 
   async function runParse(raw: string) {
@@ -190,8 +285,10 @@ export function App({ initialPath }: AppProps) {
     setLoading(true);
     setError(null);
     setShowPreview(false);
+    setMediaState("idle");
     try {
       const resp = await mediaClient.parse({ rawInput: trimmed });
+      loadedShortIdRef.current = resp.shortId || null;
       setResult(resp);
       trackEvent("parse_success", { platform: resp.platform, assets: resp.assets.length });
 
@@ -201,6 +298,7 @@ export function App({ initialPath }: AppProps) {
         (imageCount > 0 && imageCount === resp.assets.length);
       const nextHistory = upsertHistory(history, {
         id: resp.normalizedUrl || trimmed,
+        shortId: resp.shortId || undefined,
         rawUrl: trimmed,
         title: resp.title || trimmed,
         author: resp.author || "",
@@ -210,6 +308,19 @@ export function App({ initialPath }: AppProps) {
         isGallery
       });
       setHistory(nextHistory);
+
+      if (resp.shortId && typeof window !== "undefined") {
+        const itemPath = buildItemPath(resp.platform, resp.shortId);
+        if (window.location.pathname !== itemPath) {
+          window.history.pushState({}, "", itemPath);
+        }
+        setRoute({
+          page: "item",
+          platform: resp.platform,
+          shortId: resp.shortId,
+          lang: null
+        });
+      }
     } catch (err) {
       let msg = err instanceof Error ? err.message : String(err);
       if (err instanceof ConnectError) {
@@ -240,14 +351,27 @@ export function App({ initialPath }: AppProps) {
     }
   }
 
-  async function onCopy(id: string, url: string) {
+  async function onCopy(id: string, text: string) {
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(text);
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
     } catch {
       // ignore
     }
+  }
+
+  function togglePreview() {
+    setShowPreview((prev) => {
+      const next = !prev;
+      setMediaState(next ? "loading" : "idle");
+      return next;
+    });
+  }
+
+  function retryPreview() {
+    setMediaState("loading");
+    setMediaRetryNonce((n) => n + 1);
   }
 
   function togglePin(id: string) {
@@ -303,7 +427,8 @@ export function App({ initialPath }: AppProps) {
   const primaryVideo = mediaAssets.find((a) => a.mimeType.startsWith("video/"));
   const primaryAudio = mediaAssets.find((a) => a.mimeType.startsWith("audio/"));
 
-  const homeHref = buildRoutePath({ page: "home" }, lang);
+  // Keep "/" clean when user is on "/" or "/item/...", and keep "/{lang}" when on SEO routes.
+  const homeHref = route.lang ? buildRoutePath({ page: "home" }, lang) : "/";
   const privacyHref = buildRoutePath({ page: "legal", legal: "privacy" }, lang);
   const termsHref = buildRoutePath({ page: "legal", legal: "terms" }, lang);
   const dmcaHref = buildRoutePath({ page: "legal", legal: "dmca" }, lang);
@@ -338,6 +463,12 @@ export function App({ initialPath }: AppProps) {
         ...commonFaqs.slice(0, 2)
       ]
     : commonFaqs;
+
+  const isItemView = route.page === "item";
+  const shareUrl =
+    result?.shortId && typeof window !== "undefined"
+      ? `${window.location.origin}${buildItemPath(result.platform, result.shortId)}`
+      : "";
 
   return (
     <main className="container">
@@ -384,19 +515,21 @@ export function App({ initialPath }: AppProps) {
             </nav>
           )}
 
-          <header className="hero">
-            <span className="eyebrow">{t("common.eyebrow")}</span>
-            <h1>{heroTitle}</h1>
-            <p>{heroSubtitle}</p>
-            {stats && stats.totalParses > 0n && (
-              <p className="stats-line">
-                {t("common.statsLine", {
-                  total: stats.totalParses.toLocaleString(),
-                  today: stats.todayParses.toLocaleString()
-                })}
-              </p>
-            )}
-          </header>
+          {!isItemView && (
+            <header className="hero">
+              <span className="eyebrow">{t("common.eyebrow")}</span>
+              <h1>{heroTitle}</h1>
+              <p>{heroSubtitle}</p>
+              {stats && stats.totalParses > 0n && (
+                <p className="stats-line">
+                  {t("common.statsLine", {
+                    total: stats.totalParses.toLocaleString(),
+                    today: stats.todayParses.toLocaleString()
+                  })}
+                </p>
+              )}
+            </header>
+          )}
 
           <form className="search-form" onSubmit={onSubmit}>
             <div className="input-wrap">
@@ -423,7 +556,7 @@ export function App({ initialPath }: AppProps) {
           </form>
 
           <nav className="platform-bar" aria-label={t("common.supported")}>
-            {activePlatform && (
+            {(activePlatform || isItemView) && (
               <a href={homeHref} className="chip chip-link" onClick={handleSpaLink(homeHref)}>
                 {t("common.allPlatforms")}
               </a>
@@ -448,6 +581,13 @@ export function App({ initialPath }: AppProps) {
 
           {error && <div className="error-box">{error}</div>}
 
+          {loadingItem && !result && (
+            <section className="card loading-card" aria-busy="true">
+              <span className="spinner" aria-hidden="true" />
+              <span>{t("common.loadingItem")}</span>
+            </section>
+          )}
+
           {result && (
             <section className="card">
               <div className="meta">
@@ -465,32 +605,124 @@ export function App({ initialPath }: AppProps) {
                   </div>
                   <h2>{result.title}</h2>
                   {result.author && <p className="author">{result.author}</p>}
-                  {(primaryVideo || primaryAudio) && (
-                    <button
-                      type="button"
-                      className="preview-toggle"
-                      onClick={() => setShowPreview((v) => !v)}
-                    >
-                      {showPreview ? t("common.hidePreview") : t("common.preview")}
-                    </button>
-                  )}
+                  <div className="meta-actions">
+                    {(primaryVideo || primaryAudio) && (
+                      <button
+                        type="button"
+                        className="preview-toggle"
+                        onClick={togglePreview}
+                      >
+                        {showPreview ? t("common.hidePreview") : t("common.preview")}
+                      </button>
+                    )}
+                    {shareUrl && (
+                      <button
+                        type="button"
+                        className="ghost-btn share-btn"
+                        onClick={() => void onCopy("share-page", shareUrl)}
+                      >
+                        {copiedId === "share-page"
+                          ? t("common.shareCopied")
+                          : t("common.shareLink")}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
               {showPreview && primaryVideo && (
                 <div className="player-wrap">
-                  <video
-                    className="video-player"
-                    controls
-                    poster={result.coverUrl || undefined}
-                    src={resolveHref(primaryVideo)}
-                  />
+                  <div className="player-stage">
+                    <video
+                      key={`${primaryVideo.id}-${mediaRetryNonce}`}
+                      className="video-player"
+                      controls
+                      autoPlay
+                      playsInline
+                      preload="auto"
+                      poster={result.coverUrl || undefined}
+                      src={resolvePreviewHref(primaryVideo)}
+                      onLoadStart={() => setMediaState("loading")}
+                      onWaiting={() => setMediaState("buffering")}
+                      onStalled={() => setMediaState("buffering")}
+                      onLoadedData={() => setMediaState("playing")}
+                      onCanPlay={() => setMediaState("playing")}
+                      onPlaying={() => setMediaState("playing")}
+                      onError={() => setMediaState("error")}
+                    />
+                    {(mediaState === "loading" || mediaState === "buffering") && (
+                      <div className="player-overlay" role="status" aria-live="polite">
+                        <span className="spinner" aria-hidden="true" />
+                        <span>
+                          {mediaState === "loading"
+                            ? t("common.playerLoading")
+                            : t("common.playerBuffering")}
+                        </span>
+                      </div>
+                    )}
+                    {mediaState === "error" && (
+                      <div className="player-error" role="alert">
+                        <p>{t("common.playerError")}</p>
+                        <div className="player-error-actions">
+                          <button type="button" className="ghost-btn" onClick={retryPreview}>
+                            {t("common.playerRetry")}
+                          </button>
+                          <a
+                            className="ghost-btn link-btn"
+                            href={resolvePreviewHref(primaryVideo)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {t("common.openDirect")}
+                          </a>
+                          <a
+                            className="btn-dl"
+                            href={resolveHref(primaryVideo)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {t("common.download")}
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
               {showPreview && !primaryVideo && primaryAudio && (
                 <div className="player-wrap">
-                  <audio className="audio-player" controls src={resolveHref(primaryAudio)} />
+                  <audio
+                    key={`${primaryAudio.id}-${mediaRetryNonce}`}
+                    className="audio-player"
+                    controls
+                    autoPlay
+                    preload="auto"
+                    src={resolvePreviewHref(primaryAudio)}
+                    onLoadStart={() => setMediaState("loading")}
+                    onWaiting={() => setMediaState("buffering")}
+                    onCanPlay={() => setMediaState("playing")}
+                    onPlaying={() => setMediaState("playing")}
+                    onError={() => setMediaState("error")}
+                  />
+                  {(mediaState === "loading" || mediaState === "buffering") && (
+                    <div className="audio-status" role="status">
+                      <span className="spinner sm" aria-hidden="true" />
+                      <span>
+                        {mediaState === "loading"
+                          ? t("common.playerLoading")
+                          : t("common.playerBuffering")}
+                      </span>
+                    </div>
+                  )}
+                  {mediaState === "error" && (
+                    <div className="audio-status error" role="alert">
+                      <span>{t("common.playerError")}</span>
+                      <button type="button" className="ghost-btn" onClick={retryPreview}>
+                        {t("common.playerRetry")}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -688,9 +920,13 @@ export function App({ initialPath }: AppProps) {
                           type="button"
                           className="history-main"
                           onClick={() => {
-                            setInput(item.rawUrl);
-                            window.scrollTo({ top: 0, behavior: "smooth" });
-                            void runParse(item.rawUrl);
+                            if (item.shortId) {
+                              navigateTo(buildItemPath(item.platform, item.shortId));
+                            } else {
+                              setInput(item.rawUrl);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                              void runParse(item.rawUrl);
+                            }
                           }}
                         >
                           <div className="history-row-top">
@@ -754,7 +990,7 @@ export function App({ initialPath }: AppProps) {
             </section>
           )}
 
-          {!result && (
+          {!result && !loadingItem && !isItemView && (
             <>
               {activePlatform ? (
                 <>

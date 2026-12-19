@@ -111,8 +111,112 @@ func (s *Service) Parse(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no valid http(s) url found in input"))
 	}
 
+	resp, rawCover, resolvedBy, hit, err := s.resolveAndBuild(ctx, extractedURL, req.Msg.GetPreferredQuality())
+	tInfo := traceid.FromContext(ctx)
+	if err != nil {
+		spec := platform.Detect(extractedURL)
+		errCode := "error"
+		var cerr *connect.Error
+		if errors.As(err, &cerr) {
+			errCode = cerr.Code().String()
+		}
+		s.cfg.Store.RecordParse(nil, store.ParseEvent{
+			Platform:      spec.ID,
+			NormalizedURL: extractedURL,
+			RequestID:     tInfo.RequestID,
+			TraceID:       tInfo.TraceID,
+			CacheHit:      hit,
+			Success:       false,
+			ErrorCode:     errCode,
+			LatencyMs:     time.Since(started).Milliseconds(),
+		})
+		return nil, err
+	}
+
+	msg := resp.Msg
+	shortID := store.ShortIDForURL(msg.GetNormalizedUrl())
+	msg.ShortId = shortID
+
+	s.cfg.Store.RecordParse(&store.MediaRecord{
+		ShortID:         shortID,
+		NormalizedURL:   msg.GetNormalizedUrl(),
+		RawURL:          extractedURL,
+		Platform:        msg.GetPlatform(),
+		Title:           msg.GetTitle(),
+		Author:          msg.GetAuthor(),
+		CoverURL:        rawCover,
+		DurationSeconds: msg.GetDurationSeconds(),
+		Kind:            msg.GetKind().String(),
+	}, store.ParseEvent{
+		Platform:      msg.GetPlatform(),
+		NormalizedURL: msg.GetNormalizedUrl(),
+		ResolvedBy:    resolvedBy,
+		RequestID:     tInfo.RequestID,
+		TraceID:       tInfo.TraceID,
+		CacheHit:      hit,
+		Success:       true,
+		LatencyMs:     time.Since(started).Milliseconds(),
+	})
+
+	traceid.Logger(ctx, s.logger).Info("parse resolved",
+		"platform", msg.GetPlatform(),
+		"short_id", shortID,
+		"resolved_by", resolvedBy,
+		"cache_hit", hit,
+		"assets", len(msg.GetAssets()),
+		"pages", len(msg.GetPages()),
+		"latency_ms", time.Since(started).Milliseconds(),
+	)
+
+	return resp, nil
+}
+
+func (s *Service) GetMedia(
+	ctx context.Context,
+	req *connect.Request[mediakitv1.GetMediaRequest],
+) (*connect.Response[mediakitv1.ParseResponse], error) {
+	started := time.Now()
+	shortID := strings.ToLower(strings.TrimSpace(req.Msg.GetShortId()))
+	if shortID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("short_id is required"))
+	}
+
+	rec, found, err := s.cfg.Store.GetByShortID(ctx, shortID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !found || rec == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("media item not found"))
+	}
+
+	sourceURL := strings.TrimSpace(rec.RawURL)
+	if sourceURL == "" {
+		sourceURL = rec.NormalizedURL
+	}
+
+	resp, _, resolvedBy, hit, err := s.resolveAndBuild(ctx, sourceURL, req.Msg.GetPreferredQuality())
+	if err != nil {
+		return nil, err
+	}
+	resp.Msg.ShortId = shortID
+
+	traceid.Logger(ctx, s.logger).Info("get_media resolved",
+		"platform", resp.Msg.GetPlatform(),
+		"short_id", shortID,
+		"resolved_by", resolvedBy,
+		"cache_hit", hit,
+		"latency_ms", time.Since(started).Milliseconds(),
+	)
+	return resp, nil
+}
+
+func (s *Service) resolveAndBuild(
+	ctx context.Context,
+	extractedURL string,
+	preferredQuality string,
+) (*connect.Response[mediakitv1.ParseResponse], string, string, bool, error) {
 	spec := platform.Detect(extractedURL)
-	cacheKey := spec.ID + "|" + extractedURL + "|" + req.Msg.GetPreferredQuality()
+	cacheKey := spec.ID + "|" + extractedURL + "|" + preferredQuality
 
 	res, hit, err := s.cache.GetOrDo(ctx, cacheKey, func(fnCtx context.Context) (cachedResult, time.Duration, error) {
 		ttl := cacheTTLForPlatform(spec.ID)
@@ -132,30 +236,14 @@ func (s *Service) Parse(
 		}
 
 		// 2. Fallback to yt-dlp across regional nodes.
-		dlpResp, resolvedBy, dlpErr := s.extractWithFallback(fnCtx, spec, extractedURL, req.Msg.GetPreferredQuality())
+		dlpResp, resolvedBy, dlpErr := s.extractWithFallback(fnCtx, spec, extractedURL, preferredQuality)
 		if dlpErr != nil {
 			return cachedResult{}, 0, dlpErr
 		}
 		return cachedResult{dlp: dlpResp, resolvedBy: resolvedBy}, ttl, nil
 	})
-	tInfo := traceid.FromContext(ctx)
 	if err != nil {
-		errCode := "error"
-		var cerr *connect.Error
-		if errors.As(err, &cerr) {
-			errCode = cerr.Code().String()
-		}
-		s.cfg.Store.RecordParse(nil, store.ParseEvent{
-			Platform:      spec.ID,
-			NormalizedURL: extractedURL,
-			RequestID:     tInfo.RequestID,
-			TraceID:       tInfo.TraceID,
-			CacheHit:      hit,
-			Success:       false,
-			ErrorCode:     errCode,
-			LatencyMs:     time.Since(started).Milliseconds(),
-		})
-		return nil, err
+		return nil, "", "", hit, err
 	}
 
 	// Mint fresh AES-256-GCM proxy tokens on every response (even on cache hit).
@@ -169,35 +257,6 @@ func (s *Service) Parse(
 		rawCover = res.dlp.GetThumbnailUrl()
 	}
 
-	msg := resp.Msg
-	s.cfg.Store.RecordParse(&store.MediaRecord{
-		NormalizedURL:   msg.GetNormalizedUrl(),
-		Platform:        msg.GetPlatform(),
-		Title:           msg.GetTitle(),
-		Author:          msg.GetAuthor(),
-		CoverURL:        rawCover,
-		DurationSeconds: msg.GetDurationSeconds(),
-		Kind:            msg.GetKind().String(),
-	}, store.ParseEvent{
-		Platform:      msg.GetPlatform(),
-		NormalizedURL: msg.GetNormalizedUrl(),
-		ResolvedBy:    res.resolvedBy,
-		RequestID:     tInfo.RequestID,
-		TraceID:       tInfo.TraceID,
-		CacheHit:      hit,
-		Success:       true,
-		LatencyMs:     time.Since(started).Milliseconds(),
-	})
-
-	traceid.Logger(ctx, s.logger).Info("parse resolved",
-		"platform", msg.GetPlatform(),
-		"resolved_by", res.resolvedBy,
-		"cache_hit", hit,
-		"assets", len(msg.GetAssets()),
-		"pages", len(msg.GetPages()),
-		"latency_ms", time.Since(started).Milliseconds(),
-	)
-
 	if hit {
 		resp.Header().Set("X-Mediakit-Cache", "HIT")
 	} else {
@@ -205,7 +264,7 @@ func (s *Service) Parse(
 	}
 	// Gateway owns parse caching so signed proxy tokens are always minted fresh.
 	resp.Header().Set("Cache-Control", "private, no-store")
-	return resp, nil
+	return resp, rawCover, res.resolvedBy, hit, nil
 }
 
 func (s *Service) buildDlpResponse(

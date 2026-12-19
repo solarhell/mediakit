@@ -1,6 +1,8 @@
 export interface HistoryItem {
   /** Deduplication key (normalizedUrl or rawUrl). */
   id: string;
+  /** Permanent server short_id for /item/{platform}/{shortId} links. */
+  shortId?: string;
   /** Exact input URL preserved for reliable re-parsing (keeps xsec_token, ?p=N, etc.). */
   rawUrl: string;
   title: string;
@@ -28,6 +30,7 @@ function normalizeLegacyItem(raw: unknown): HistoryItem | null {
   const id = typeof r.id === "string" && r.id ? r.id : rawUrl;
   return {
     id,
+    shortId: typeof r.shortId === "string" && r.shortId ? r.shortId : undefined,
     rawUrl,
     title: typeof r.title === "string" && r.title ? r.title : rawUrl,
     author: typeof r.author === "string" ? r.author : "",
@@ -103,6 +106,7 @@ export function upsertHistory(
   const existing = current.find((h) => h.id === entry.id || h.rawUrl === entry.rawUrl);
   const nextItem: HistoryItem = {
     ...entry,
+    shortId: entry.shortId || existing?.shortId,
     pinned: existing?.pinned ?? false,
     ts: Date.now()
   };

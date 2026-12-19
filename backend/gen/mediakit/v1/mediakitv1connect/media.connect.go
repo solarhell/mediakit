@@ -40,6 +40,8 @@ const (
 	MediaServiceListPlatformsProcedure = "/mediakit.v1.MediaService/ListPlatforms"
 	// MediaServiceGetStatsProcedure is the fully-qualified name of the MediaService's GetStats RPC.
 	MediaServiceGetStatsProcedure = "/mediakit.v1.MediaService/GetStats"
+	// MediaServiceGetMediaProcedure is the fully-qualified name of the MediaService's GetMedia RPC.
+	MediaServiceGetMediaProcedure = "/mediakit.v1.MediaService/GetMedia"
 )
 
 // MediaServiceClient is a client for the mediakit.v1.MediaService service.
@@ -52,6 +54,9 @@ type MediaServiceClient interface {
 	ListPlatforms(context.Context, *connect.Request[v1.ListPlatformsRequest]) (*connect.Response[v1.ListPlatformsResponse], error)
 	// GetStats returns public parse counts (total, today, unique items) for the homepage badge.
 	GetStats(context.Context, *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error)
+	// GetMedia resolves a previously parsed media item by its permanent short_id.
+	// Serves from gateway cache when warm, or transparently refreshes upstream links when expired.
+	GetMedia(context.Context, *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error)
 }
 
 // NewMediaServiceClient constructs a client for the mediakit.v1.MediaService service. By default,
@@ -86,6 +91,13 @@ func NewMediaServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		getMedia: connect.NewClient[v1.GetMediaRequest, v1.ParseResponse](
+			httpClient,
+			baseURL+MediaServiceGetMediaProcedure,
+			connect.WithSchema(mediaServiceMethods.ByName("GetMedia")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -94,6 +106,7 @@ type mediaServiceClient struct {
 	parse         *connect.Client[v1.ParseRequest, v1.ParseResponse]
 	listPlatforms *connect.Client[v1.ListPlatformsRequest, v1.ListPlatformsResponse]
 	getStats      *connect.Client[v1.GetStatsRequest, v1.GetStatsResponse]
+	getMedia      *connect.Client[v1.GetMediaRequest, v1.ParseResponse]
 }
 
 // Parse calls mediakit.v1.MediaService.Parse.
@@ -111,6 +124,11 @@ func (c *mediaServiceClient) GetStats(ctx context.Context, req *connect.Request[
 	return c.getStats.CallUnary(ctx, req)
 }
 
+// GetMedia calls mediakit.v1.MediaService.GetMedia.
+func (c *mediaServiceClient) GetMedia(ctx context.Context, req *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error) {
+	return c.getMedia.CallUnary(ctx, req)
+}
+
 // MediaServiceHandler is an implementation of the mediakit.v1.MediaService service.
 type MediaServiceHandler interface {
 	// Parse extracts media metadata and signed download/playback links.
@@ -121,6 +139,9 @@ type MediaServiceHandler interface {
 	ListPlatforms(context.Context, *connect.Request[v1.ListPlatformsRequest]) (*connect.Response[v1.ListPlatformsResponse], error)
 	// GetStats returns public parse counts (total, today, unique items) for the homepage badge.
 	GetStats(context.Context, *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error)
+	// GetMedia resolves a previously parsed media item by its permanent short_id.
+	// Serves from gateway cache when warm, or transparently refreshes upstream links when expired.
+	GetMedia(context.Context, *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error)
 }
 
 // NewMediaServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -151,6 +172,13 @@ func NewMediaServiceHandler(svc MediaServiceHandler, opts ...connect.HandlerOpti
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	mediaServiceGetMediaHandler := connect.NewUnaryHandler(
+		MediaServiceGetMediaProcedure,
+		svc.GetMedia,
+		connect.WithSchema(mediaServiceMethods.ByName("GetMedia")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mediakit.v1.MediaService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case MediaServiceParseProcedure:
@@ -159,6 +187,8 @@ func NewMediaServiceHandler(svc MediaServiceHandler, opts ...connect.HandlerOpti
 			mediaServiceListPlatformsHandler.ServeHTTP(w, r)
 		case MediaServiceGetStatsProcedure:
 			mediaServiceGetStatsHandler.ServeHTTP(w, r)
+		case MediaServiceGetMediaProcedure:
+			mediaServiceGetMediaHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -178,4 +208,8 @@ func (UnimplementedMediaServiceHandler) ListPlatforms(context.Context, *connect.
 
 func (UnimplementedMediaServiceHandler) GetStats(context.Context, *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.MediaService.GetStats is not implemented"))
+}
+
+func (UnimplementedMediaServiceHandler) GetMedia(context.Context, *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.MediaService.GetMedia is not implemented"))
 }

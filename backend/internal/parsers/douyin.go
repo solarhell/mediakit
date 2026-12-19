@@ -39,6 +39,7 @@ func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMe
 		awemeID = extractDouyinID(targetURL)
 		if awemeID != "" && resp.StatusCode == 200 && len(resp.Body) > 0 {
 			if parsed, err := parseDouyinRouterData(awemeID, string(resp.Body)); err == nil {
+				resolveDouyinAssets(ctx, parsed, fetcher)
 				return parsed, nil
 			} else if errors.Is(err, ErrNotFound) {
 				return nil, err
@@ -82,6 +83,7 @@ func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMe
 		html := string(resp.Body)
 		lastHTML = html
 		if parsed, err := parseDouyinRouterData(awemeID, html); err == nil {
+			resolveDouyinAssets(ctx, parsed, fetcher)
 			return parsed, nil
 		} else if errors.Is(err, ErrNotFound) {
 			return nil, err
@@ -91,6 +93,7 @@ func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMe
 	// Fallback: extract video_id directly from embedded JSON.
 	if m := douyinVideoURIRe.FindStringSubmatch(lastHTML); len(m) == 2 {
 		playURL := fmt.Sprintf("https://www.iesdouyin.com/aweme/v1/play/?video_id=%s&ratio=1080p&line=0", m[1])
+		playURL = resolveDouyinFinalPlayURL(ctx, playURL, fetcher)
 		return &ParsedMedia{
 			Platform:      "douyin",
 			NormalizedURL: fmt.Sprintf("https://www.douyin.com/video/%s", awemeID),
@@ -283,4 +286,47 @@ func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, error) {
 		Kind:            kind,
 		Assets:          assets,
 	}, nil
+}
+
+func resolveDouyinAssets(ctx context.Context, media *ParsedMedia, fetcher Fetcher) {
+	if media == nil || fetcher == nil {
+		return
+	}
+	for i := range media.Assets {
+		if strings.HasPrefix(media.Assets[i].MimeType, "video/") {
+			media.Assets[i].DirectURL = resolveDouyinFinalPlayURL(ctx, media.Assets[i].DirectURL, fetcher)
+		}
+	}
+}
+
+// resolveDouyinFinalPlayURL resolves Douyin's /aweme/v1/play/ 302 redirect once at parse time
+// so video players & Range requests stream directly from the final CDN URL without repeating
+// a 302 round-trip on every media chunk.
+func resolveDouyinFinalPlayURL(ctx context.Context, rawPlayURL string, fetcher Fetcher) string {
+	if rawPlayURL == "" || !strings.Contains(rawPlayURL, "/aweme/v1/play") {
+		return rawPlayURL
+	}
+	resp, err := fetcher.Fetch(ctx, FetchRequest{
+		URL: rawPlayURL,
+		Headers: map[string]string{
+			"User-Agent": douyinMobileUA,
+			"Range":      "bytes=0-0",
+		},
+		FollowRedirects: false,
+		TLSProfile:      "safari_ios",
+	})
+	if err != nil || resp == nil {
+		return rawPlayURL
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		for k, v := range resp.Headers {
+			if strings.EqualFold(k, "location") {
+				loc := strings.TrimSpace(v)
+				if strings.HasPrefix(loc, "https://") || strings.HasPrefix(loc, "http://") {
+					return loc
+				}
+			}
+		}
+	}
+	return rawPlayURL
 }
