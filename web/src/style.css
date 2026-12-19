@@ -531,15 +531,29 @@ body {
 }
 
 .vjs-video-skin {
+  display: block;
   width: 100%;
-  min-height: 280px;
-  max-height: 540px;
+  aspect-ratio: 16 / 9;
+  max-height: min(70vh, 560px);
   border-radius: 12px;
+  --media-border-radius: 12px;
   --media-object-fit: contain;
+  --media-object-position: center;
 }
 
-.vjs-video-skin video {
-  max-height: 540px;
+.vjs-video-skin.is-portrait {
+  aspect-ratio: auto;
+  height: min(68vh, 560px);
+}
+
+.vjs-video-skin:fullscreen,
+.vjs-video-skin:-webkit-full-screen {
+  aspect-ratio: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  --media-border-radius: 0px;
 }
 
 .vjs-audio-shell {
