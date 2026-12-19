@@ -3,12 +3,12 @@ module github.com/solarhell/mediakit/backend
 go 1.27
 
 require (
-	connectrpc.com/connect v1.18.1
+	connectrpc.com/connect v1.21.1
 	github.com/bogdanfinn/fhttp v0.7.3
 	github.com/bogdanfinn/tls-client v1.18.1
 	golang.org/x/net v0.59.0
 	golang.org/x/sys v0.48.0
-	google.golang.org/protobuf v1.36.6
+	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.37.0
 )
 
