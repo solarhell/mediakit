@@ -1,14 +1,25 @@
-const PROBE_URL = "/ads/adsbygoogle-check.js";
+const SAME_ORIGIN_PROBES = ["/pagead/js/adsbygoogle.js", "/ads/adsbygoogle-check.js"];
 const PROBE_MARKER = "__mkAdProbe";
+
+// Un-surrogated AdSense/DoubleClick endpoints hard-blocked locally by uBlock Origin,
+// uBO Lite, AdGuard, AdBlock Plus, and Brave Shields.
+const EXTERNAL_AD_PROBES = [
+  "https://googleads.g.doubleclick.net/pagead/id",
+  "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+];
+
+// Local extension blocking (ERR_BLOCKED_BY_CLIENT / declarativeNetRequest) rejects in ~0.5-25ms
+// before any packet leaves the device, whereas remote GFW resets / slow networks take much longer.
+const LOCAL_BLOCK_MAX_MS = 80;
 
 export interface AdBlockCheckResult {
   blocked: boolean;
-  reason: "none" | "dom_bait" | "network_bait" | "test_override";
+  reason: "none" | "dom_bait" | "same_origin_bait" | "external_ad_blocked" | "test_override";
 }
 
 /**
  * Gate is controlled by VITE_ADBLOCK_GATE=1 (keep off during AdSense review).
- * Also supports ?test_adblock=1 in URL so site owners can preview the gate anytime.
+ * Also supports ?test_adblock=1 (real detection) or ?test_adblock=force (force modal preview).
  */
 export function isAdblockGateEnabled(): boolean {
   if (typeof window !== "undefined") {
@@ -26,75 +37,132 @@ function isForceTestMode(): boolean {
   return params.get("test_adblock") === "force";
 }
 
-/**
- * Signal 1: Pure local DOM cosmetic filter bait (zero network dependency, 0% China false positives).
- * Catches uBlock Origin, AdBlock Plus, AdGuard, Brave Shields, and Safari content blockers.
- */
-function checkDomBait(): boolean {
-  if (typeof document === "undefined" || !document.body) return false;
-  const bait = document.createElement("div");
-  bait.className = "adsbox ad-banner ad-unit pub_300x250 pub_300x250m text-ad";
-  bait.setAttribute("aria-hidden", "true");
-  bait.style.cssText =
-    "position:fixed!important;left:-9999px!important;top:-9999px!important;width:1px!important;height:1px!important;pointer-events:none!important;";
-  bait.innerHTML = "&nbsp;";
-  document.body.appendChild(bait);
-  try {
-    const style = window.getComputedStyle(bait);
-    if (
-      bait.offsetParent === null &&
-      style.position !== "fixed"
-    ) {
-      return true;
+function waitTwoFrames(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== "function") {
+      setTimeout(resolve, 32);
+      return;
     }
-    if (
-      bait.offsetHeight === 0 ||
-      bait.offsetWidth === 0 ||
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      style.opacity === "0"
-    ) {
-      return true;
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+}
+
+/**
+ * Signal 1: Async 2-frame DOM cosmetic filter bait.
+ * Waits 2 animation frames so uBlock Origin's cosmetic stylesheet/MutationObserver applies cleanly.
+ */
+async function checkDomBait(): Promise<boolean> {
+  if (typeof document === "undefined" || !document.body) return false;
+  const wrap = document.createElement("div");
+  wrap.setAttribute("aria-hidden", "true");
+  wrap.style.cssText =
+    "position:fixed!important;left:-9999px!important;top:-9999px!important;pointer-events:none!important;";
+
+  const ins = document.createElement("ins");
+  ins.className = "adsbygoogle";
+  ins.setAttribute("data-ad-client", "ca-pub-0000000000000000");
+  ins.setAttribute("data-ad-slot", "0000000000");
+  ins.style.cssText = "display:block;width:300px;height:250px;";
+  ins.innerHTML = "&nbsp;";
+
+  const banner = document.createElement("div");
+  banner.id = "google_ads_iframe_0";
+  banner.className = "ad-banner ad-unit pub_300x250";
+  banner.style.cssText = "display:block;width:300px;height:250px;";
+  banner.innerHTML = "&nbsp;";
+
+  wrap.appendChild(ins);
+  wrap.appendChild(banner);
+  document.body.appendChild(wrap);
+
+  try {
+    await waitTwoFrames();
+    for (const el of [ins, banner]) {
+      const style = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.opacity === "0" ||
+        rect.height < 10 ||
+        rect.width < 10
+      ) {
+        return true;
+      }
     }
     return false;
   } finally {
-    bait.remove();
+    wrap.remove();
   }
 }
 
 /**
- * Signal 2: Same-origin network bait (/ads/adsbygoogle-check.js).
- * Served from our own Cloudflare edge so mainland China users never suffer GFW false positives;
- * only network-level ad blockers (uBlock, AdGuard, Brave, DNS sinkholes) block or empty-stub it.
+ * Signal 2: Same-origin EasyList path probes (/pagead/js/adsbygoogle.js).
+ * Served from our own Cloudflare edge so China mainland users have zero network false positives.
  */
-async function checkSameOriginNetworkBait(): Promise<boolean> {
+async function checkSameOriginBaits(): Promise<boolean> {
   if (typeof window === "undefined" || typeof fetch !== "function") return false;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 2500);
-  try {
-    const resp = await fetch(`${PROBE_URL}?_=${Date.now()}`, {
-      method: "GET",
-      cache: "no-store",
-      credentials: "omit",
-      signal: controller.signal
-    });
-    if (!resp.ok) {
-      // Ad blockers sometimes return synthetic 403/404 or empty 200 stubs; only flag 403/404/204/empty.
-      return resp.status === 403 || resp.status === 204;
+  for (const probePath of SAME_ORIGIN_PROBES) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2000);
+    try {
+      const resp = await fetch(`${probePath}?_=${Date.now()}`, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "omit",
+        signal: controller.signal
+      });
+      if (!resp.ok) {
+        if (resp.status === 403 || resp.status === 204) return true;
+        continue;
+      }
+      const body = await resp.text();
+      if (!body.includes(PROBE_MARKER)) return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        continue;
+      }
+      return true;
+    } finally {
+      window.clearTimeout(timer);
     }
-    const body = await resp.text();
-    // Surrogate/noop replacement scripts from uBlock/AdGuard omit our marker.
-    return !body.includes(PROBE_MARKER);
-  } catch (err) {
-    // Ignore timeouts/aborts so slow mobile connections are never falsely blocked.
-    if (err instanceof DOMException && err.name === "AbortError") {
-      return false;
-    }
-    // ERR_BLOCKED_BY_CLIENT surfaces as TypeError in Chromium/Firefox/Safari.
-    return true;
-  } finally {
-    window.clearTimeout(timer);
   }
+  return false;
+}
+
+/**
+ * Signal 3: Timing-guarded AdSense/DoubleClick network probes.
+ * uBlock Origin / uBO Lite / AdGuard / Brave hard-block googleads.g.doubleclick.net/pagead/id
+ * locally inside the browser in < 80ms (ERR_BLOCKED_BY_CLIENT). Remote network/GFW timeouts
+ * take far longer (or hit AbortError) and are ignored to prevent China false positives.
+ */
+async function checkExternalAdProbes(): Promise<boolean> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return false;
+  for (const url of EXTERNAL_AD_PROBES) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1500);
+    const started = performance.now();
+    try {
+      await fetch(`${url}?_=${Date.now()}`, {
+        method: "GET",
+        mode: "no-cors",
+        cache: "no-store",
+        credentials: "omit",
+        signal: controller.signal
+      });
+    } catch (err) {
+      const elapsed = performance.now() - started;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        continue;
+      }
+      if (elapsed < LOCAL_BLOCK_MAX_MS) {
+        return true;
+      }
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  return false;
 }
 
 export async function detectAdBlock(): Promise<AdBlockCheckResult> {
@@ -104,11 +172,15 @@ export async function detectAdBlock(): Promise<AdBlockCheckResult> {
   if (isForceTestMode()) {
     return { blocked: true, reason: "test_override" };
   }
-  if (checkDomBait()) {
-    return { blocked: true, reason: "dom_bait" };
-  }
-  if (await checkSameOriginNetworkBait()) {
-    return { blocked: true, reason: "network_bait" };
-  }
+
+  const [domBlocked, sameOriginBlocked, externalBlocked] = await Promise.all([
+    checkDomBait(),
+    checkSameOriginBaits(),
+    checkExternalAdProbes()
+  ]);
+
+  if (domBlocked) return { blocked: true, reason: "dom_bait" };
+  if (sameOriginBlocked) return { blocked: true, reason: "same_origin_bait" };
+  if (externalBlocked) return { blocked: true, reason: "external_ad_blocked" };
   return { blocked: false, reason: "none" };
 }
