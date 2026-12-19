@@ -250,8 +250,29 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 	}
 
 	kind := mediakitv1.MediaKind_MEDIA_KIND_VIDEO
+	var pages []ParsedPage
+	var activePage int32
 	if len(view.Data.Pages) > 1 {
 		kind = mediakitv1.MediaKind_MEDIA_KIND_MULTI_PART
+		activePage = int32(pageNum)
+		pages = make([]ParsedPage, 0, len(view.Data.Pages))
+		for _, p := range view.Data.Pages {
+			partTitle := strings.TrimSpace(p.Part)
+			if partTitle == "" {
+				partTitle = fmt.Sprintf("P%d", p.Page)
+			}
+			pages = append(pages, ParsedPage{
+				Index:           int32(p.Page),
+				Title:           partTitle,
+				DurationSeconds: p.Duration,
+				URL:             fmt.Sprintf("https://www.bilibili.com/video/%s?p=%d", bvid, p.Page),
+			})
+		}
+	}
+
+	normalized := fmt.Sprintf("https://www.bilibili.com/video/%s", bvid)
+	if pageNum > 1 {
+		normalized = fmt.Sprintf("%s?p=%d", normalized, pageNum)
 	}
 
 	cover := view.Data.Pic
@@ -261,7 +282,7 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 
 	return &ParsedMedia{
 		Platform:        "bilibili",
-		NormalizedURL:   fmt.Sprintf("https://www.bilibili.com/video/%s", bvid),
+		NormalizedURL:   normalized,
 		Title:           title,
 		Author:          view.Data.Owner.Name,
 		CoverURL:        cover,
@@ -269,6 +290,8 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 		DurationSeconds: duration,
 		Kind:            kind,
 		Assets:          assets,
+		Pages:           pages,
+		ActivePage:      activePage,
 	}, nil
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	xhsInitialStateRe = regexp.MustCompile(`window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>`)
+	xhsInitialStateRe = regexp.MustCompile(`(?s)window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>`)
 	xhsUndefinedRe    = regexp.MustCompile(`:\s*undefined\b`)
 	xhsHeaders        = map[string]string{
 		"Referer": "https://www.xiaohongshu.com/",
@@ -20,12 +20,41 @@ var (
 	}
 )
 
+// xhsInitialState supports both desktop (note.noteDetailMap) and mobile H5 (noteData.data.noteData).
 type xhsInitialState struct {
 	Note struct {
 		NoteDetailMap map[string]struct {
 			Note xhsNote `json:"note"`
 		} `json:"noteDetailMap"`
 	} `json:"note"`
+	NoteData struct {
+		Data struct {
+			NoteData xhsNote `json:"noteData"`
+		} `json:"data"`
+	} `json:"noteData"`
+}
+
+type xhsStreamSet struct {
+	H264 []struct {
+		MasterURL string `json:"masterUrl"`
+		Height    int    `json:"height"`
+	} `json:"h264"`
+	H265 []struct {
+		MasterURL string `json:"masterUrl"`
+		Height    int    `json:"height"`
+	} `json:"h265"`
+}
+
+type xhsImage struct {
+	URL        string `json:"url"`
+	URLDefault string `json:"urlDefault"`
+	URLPre     string `json:"urlPre"`
+	LivePhoto  bool   `json:"livePhoto"`
+	InfoList   []struct {
+		ImageScene string `json:"imageScene"`
+		URL        string `json:"url"`
+	} `json:"infoList"`
+	Stream *xhsStreamSet `json:"stream"`
 }
 
 type xhsNote struct {
@@ -34,29 +63,32 @@ type xhsNote struct {
 	Title  string `json:"title"`
 	Desc   string `json:"desc"`
 	User   struct {
-		Nickname string `json:"nickname"`
+		Nickname      string `json:"nickname"`
+		NickNameCamel string `json:"nickName"`
 	} `json:"user"`
-	ImageList []struct {
-		URLDefault string `json:"urlDefault"`
-		URLPre     string `json:"urlPre"`
-	} `json:"imageList"`
-	Video *struct {
+	ImageList []xhsImage `json:"imageList"`
+	Video     *struct {
 		Media struct {
-			Stream struct {
-				H264 []struct {
-					MasterURL string `json:"masterUrl"`
-					Height    int    `json:"height"`
-				} `json:"h264"`
-				H265 []struct {
-					MasterURL string `json:"masterUrl"`
-					Height    int    `json:"height"`
-				} `json:"h265"`
-			} `json:"stream"`
+			Stream xhsStreamSet `json:"stream"`
 		} `json:"media"`
 		Capa struct {
 			Duration int64 `json:"duration"`
 		} `json:"capa"`
 	} `json:"video"`
+}
+
+func (n *xhsNote) hasContent() bool {
+	return n.Title != "" || n.Desc != "" || len(n.ImageList) > 0 || n.Video != nil
+}
+
+func (img xhsImage) bestURL() string {
+	for _, info := range img.InfoList {
+		scene := strings.ToUpper(info.ImageScene)
+		if (scene == "WB_DFT" || scene == "H5_DTL") && info.URL != "" {
+			return info.URL
+		}
+	}
+	return firstNonEmpty(img.URLDefault, img.URL, img.URLPre)
 }
 
 func parseXiaohongshu(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMedia, error) {
@@ -94,11 +126,15 @@ func parseXiaohongshuHTML(finalURL, html string) (*ParsedMedia, error) {
 
 	var note *xhsNote
 	for _, entry := range state.Note.NoteDetailMap {
-		if entry.Note.Title != "" || entry.Note.Desc != "" || len(entry.Note.ImageList) > 0 || entry.Note.Video != nil {
+		if entry.Note.hasContent() {
 			n := entry.Note
 			note = &n
 			break
 		}
+	}
+	if note == nil && state.NoteData.Data.NoteData.hasContent() {
+		n := state.NoteData.Data.NoteData
+		note = &n
 	}
 	if note == nil {
 		return nil, errors.New("xiaohongshu: note detail not found in initial state")
@@ -114,8 +150,7 @@ func parseXiaohongshuHTML(finalURL, html string) (*ParsedMedia, error) {
 
 	var cover string
 	if len(note.ImageList) > 0 {
-		cover = firstNonEmpty(note.ImageList[0].URLDefault, note.ImageList[0].URLPre)
-		cover = upgradeHTTPS(cover)
+		cover = upgradeHTTPS(note.ImageList[0].bestURL())
 	}
 
 	var assets []ParsedAsset
@@ -125,17 +160,81 @@ func parseXiaohongshuHTML(finalURL, html string) (*ParsedMedia, error) {
 	if note.Type == "video" && note.Video != nil {
 		kind = mediakitv1.MediaKind_MEDIA_KIND_VIDEO
 		duration = note.Video.Capa.Duration
-		for i, s := range note.Video.Media.Stream.H264 {
+		assets = appendXHSStreams(assets, note.Video.Media.Stream, "")
+	}
+
+	if len(assets) == 0 {
+		for i, img := range note.ImageList {
+			u := upgradeHTTPS(img.bestURL())
+			if u != "" {
+				assets = append(assets, ParsedAsset{
+					ID:          fmt.Sprintf("img-%d", i),
+					Label:       fmt.Sprintf("图片 %d", i+1),
+					MimeType:    "image/jpeg",
+					Extension:   "jpg",
+					DirectURL:   u,
+					Headers:     xhsHeaders,
+					IsImage:     true,
+					PreferProxy: true,
+				})
+			}
+			if img.LivePhoto && img.Stream != nil {
+				assets = appendXHSStreams(assets, *img.Stream, fmt.Sprintf("实况 %d ", i+1))
+			}
+		}
+	}
+
+	if len(assets) == 0 {
+		return nil, errors.New("xiaohongshu: no video or image assets found")
+	}
+
+	normalized := finalURL
+	if note.NoteID != "" {
+		normalized = "https://www.xiaohongshu.com/explore/" + note.NoteID
+	}
+
+	return &ParsedMedia{
+		Platform:        "xiaohongshu",
+		NormalizedURL:   normalized,
+		Title:           title,
+		Author:          firstNonEmpty(note.User.Nickname, note.User.NickNameCamel),
+		CoverURL:        cover,
+		CoverHeaders:    xhsHeaders,
+		DurationSeconds: duration,
+		Kind:            kind,
+		Assets:          assets,
+	}, nil
+}
+
+func appendXHSStreams(assets []ParsedAsset, stream xhsStreamSet, labelPrefix string) []ParsedAsset {
+	added := 0
+	for i, s := range stream.H264 {
+		if s.MasterURL == "" {
+			continue
+		}
+		label := labelPrefix + "MP4"
+		if s.Height > 0 {
+			label = fmt.Sprintf("%s%dp", labelPrefix, s.Height)
+		}
+		assets = append(assets, ParsedAsset{
+			ID:          fmt.Sprintf("%sh264-%d", strings.TrimSpace(labelPrefix), i),
+			Label:       strings.TrimSpace(label),
+			MimeType:    "video/mp4",
+			Extension:   "mp4",
+			DirectURL:   upgradeHTTPS(s.MasterURL),
+			Headers:     xhsHeaders,
+			PreferProxy: true,
+		})
+		added++
+	}
+	if added == 0 {
+		for i, s := range stream.H265 {
 			if s.MasterURL == "" {
 				continue
 			}
-			label := "MP4"
-			if s.Height > 0 {
-				label = fmt.Sprintf("%dp", s.Height)
-			}
 			assets = append(assets, ParsedAsset{
-				ID:          fmt.Sprintf("h264-%d", i),
-				Label:       label,
+				ID:          fmt.Sprintf("%sh265-%d", strings.TrimSpace(labelPrefix), i),
+				Label:       strings.TrimSpace(labelPrefix + "HEVC MP4"),
 				MimeType:    "video/mp4",
 				Extension:   "mp4",
 				DirectURL:   upgradeHTTPS(s.MasterURL),
@@ -143,56 +242,8 @@ func parseXiaohongshuHTML(finalURL, html string) (*ParsedMedia, error) {
 				PreferProxy: true,
 			})
 		}
-		if len(assets) == 0 {
-			for i, s := range note.Video.Media.Stream.H265 {
-				if s.MasterURL == "" {
-					continue
-				}
-				assets = append(assets, ParsedAsset{
-					ID:          fmt.Sprintf("h265-%d", i),
-					Label:       "HEVC MP4",
-					MimeType:    "video/mp4",
-					Extension:   "mp4",
-					DirectURL:   upgradeHTTPS(s.MasterURL),
-					Headers:     xhsHeaders,
-					PreferProxy: true,
-				})
-			}
-		}
-	} else {
-		for i, img := range note.ImageList {
-			u := upgradeHTTPS(firstNonEmpty(img.URLDefault, img.URLPre))
-			if u == "" {
-				continue
-			}
-			assets = append(assets, ParsedAsset{
-				ID:          fmt.Sprintf("img-%d", i),
-				Label:       fmt.Sprintf("图片 %d", i+1),
-				MimeType:    "image/webp",
-				Extension:   "webp",
-				DirectURL:   u,
-				Headers:     xhsHeaders,
-				IsImage:     true,
-				PreferProxy: true,
-			})
-		}
 	}
-
-	if len(assets) == 0 {
-		return nil, errors.New("xiaohongshu: no media assets extracted")
-	}
-
-	return &ParsedMedia{
-		Platform:        "xiaohongshu",
-		NormalizedURL:   finalURL,
-		Title:           title,
-		Author:          note.User.Nickname,
-		CoverURL:        cover,
-		CoverHeaders:    xhsHeaders,
-		DurationSeconds: duration,
-		Kind:            kind,
-		Assets:          assets,
-	}, nil
+	return assets
 }
 
 func firstNonEmpty(vals ...string) string {

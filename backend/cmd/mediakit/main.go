@@ -48,7 +48,7 @@ func main() {
 		region          = flag.String("region", envOr("MEDIAKIT_REGION", "default"), "node region tag")
 		corsOrigin      = flag.String("cors-origin", envOr("MEDIAKIT_CORS_ORIGIN", "*"), "Access-Control-Allow-Origin")
 		nodesConfig     = flag.String("nodes-json", os.Getenv("MEDIAKIT_NODES_JSON"), "JSON array of remote nodes for gateway")
-		reconcilePeriod = flag.Duration("reconcile-interval", 30*time.Second, "node health reconciliation interval")
+		reconcilePeriod = flag.Duration("reconcile-interval", 60*time.Second, "node health reconciliation interval")
 	)
 	flag.Parse()
 
@@ -152,6 +152,7 @@ func main() {
 			LocalNode:     localNode,
 			LocalNodeID:   *nodeID,
 			LocalRegion:   *region,
+			LocalKitesurf: localNode.HasKitesurf(),
 			HealthChecker: reconciler,
 			Store:         dbStore,
 			ProxyBaseURL:  os.Getenv("MEDIAKIT_PROXY_BASE_URL"),

@@ -32,6 +32,7 @@ const I18N = {
     hidePreview: "收起预览",
     gallery: "高清图集",
     openAll: "打开全部图片",
+    parts: "选集",
     history: "最近解析",
     clearHistory: "清空历史",
     supported: "支持平台",
@@ -79,6 +80,7 @@ const I18N = {
     hidePreview: "Hide Preview",
     gallery: "Image Gallery",
     openAll: "Open All Images",
+    parts: "Parts",
     history: "Recent",
     clearHistory: "Clear",
     supported: "Supported Platforms",
@@ -370,6 +372,39 @@ export function App() {
           {showPreview && !primaryVideo && primaryAudio && (
             <div className="player-wrap">
               <audio className="audio-player" controls src={resolveHref(primaryAudio)} />
+            </div>
+          )}
+
+          {result.pages.length > 1 && (
+            <div className="parts-section">
+              <div className="parts-head">
+                <h3>
+                  {t.parts} ({result.pages.length})
+                </h3>
+              </div>
+              <div className="parts-list">
+                {result.pages.map((p) => {
+                  const active = p.index === result.activePage;
+                  return (
+                    <button
+                      key={p.index}
+                      type="button"
+                      className={active ? "part-chip active" : "part-chip"}
+                      disabled={loading || active}
+                      onClick={() => {
+                        setInput(p.url);
+                        void runParse(p.url);
+                      }}
+                    >
+                      <span className="part-index">P{p.index}</span>
+                      <span className="part-title">{p.title}</span>
+                      {formatDuration(p.durationSeconds) && (
+                        <small>{formatDuration(p.durationSeconds)}</small>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

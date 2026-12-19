@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mediakit/v1/media.proto.
  */
 export const file_mediakit_v1_media: GenFile = /*@__PURE__*/
-  fileDesc("ChdtZWRpYWtpdC92MS9tZWRpYS5wcm90bxILbWVkaWFraXQudjEiPAoMUGFyc2VSZXF1ZXN0EhEKCXJhd19pbnB1dBgBIAEoCRIZChFwcmVmZXJyZWRfcXVhbGl0eRgCIAEoCSLpAQoNUGFyc2VSZXNwb25zZRIQCghwbGF0Zm9ybRgBIAEoCRIWCg5ub3JtYWxpemVkX3VybBgCIAEoCRINCgV0aXRsZRgDIAEoCRIOCgZhdXRob3IYBCABKAkSEQoJY292ZXJfdXJsGAUgASgJEhgKEGR1cmF0aW9uX3NlY29uZHMYBiABKAMSJAoEa2luZBgHIAEoDjIWLm1lZGlha2l0LnYxLk1lZGlhS2luZBInCgZhc3NldHMYCCADKAsyFy5tZWRpYWtpdC52MS5NZWRpYUFzc2V0EhMKC3Jlc29sdmVkX2J5GAkgASgJIp4BCgpNZWRpYUFzc2V0EgoKAmlkGAEgASgJEg0KBWxhYmVsGAIgASgJEhEKCW1pbWVfdHlwZRgDIAEoCRIRCglleHRlbnNpb24YBCABKAkSEgoKc2l6ZV9ieXRlcxgFIAEoAxISCgpkaXJlY3RfdXJsGAYgASgJEhEKCXByb3h5X3VybBgHIAEoCRIUCgxwcmVmZXJfcHJveHkYCCABKAgiFgoUTGlzdFBsYXRmb3Jtc1JlcXVlc3QiRQoVTGlzdFBsYXRmb3Jtc1Jlc3BvbnNlEiwKCXBsYXRmb3JtcxgBIAMoCzIZLm1lZGlha2l0LnYxLlBsYXRmb3JtSW5mbyJ5CgxQbGF0Zm9ybUluZm8SCgoCaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEhYKDmRlZmF1bHRfcmVnaW9uGAMgASgJEhYKDnN1cHBvcnRzX2F1ZGlvGAQgASgIEhcKD3N1cHBvcnRzX2ltYWdlcxgFIAEoCCIRCg9HZXRTdGF0c1JlcXVlc3QiVAoQR2V0U3RhdHNSZXNwb25zZRIUCgx0b3RhbF9wYXJzZXMYASABKAMSFAoMdG9kYXlfcGFyc2VzGAIgASgDEhQKDHVuaXF1ZV9pdGVtcxgDIAEoAyqMAQoJTWVkaWFLaW5kEhoKFk1FRElBX0tJTkRfVU5TUEVDSUZJRUQQABIUChBNRURJQV9LSU5EX1ZJREVPEAESFAoQTUVESUFfS0lORF9BVURJTxACEhwKGE1FRElBX0tJTkRfSU1BR0VfR0FMTEVSWRADEhkKFU1FRElBX0tJTkRfTVVMVElfUEFSVBAEMv4BCgxNZWRpYVNlcnZpY2USQwoFUGFyc2USGS5tZWRpYWtpdC52MS5QYXJzZVJlcXVlc3QaGi5tZWRpYWtpdC52MS5QYXJzZVJlc3BvbnNlIgOQAgESWwoNTGlzdFBsYXRmb3JtcxIhLm1lZGlha2l0LnYxLkxpc3RQbGF0Zm9ybXNSZXF1ZXN0GiIubWVkaWFraXQudjEuTGlzdFBsYXRmb3Jtc1Jlc3BvbnNlIgOQAgESTAoIR2V0U3RhdHMSHC5tZWRpYWtpdC52MS5HZXRTdGF0c1JlcXVlc3QaHS5tZWRpYWtpdC52MS5HZXRTdGF0c1Jlc3BvbnNlIgOQAgFCrAEKD2NvbS5tZWRpYWtpdC52MUIKTWVkaWFQcm90b1ABWkBnaXRodWIuY29tL3NvbGFyaGVsbC9tZWRpYWtpdC9iYWNrZW5kL2dlbi9tZWRpYWtpdC92MTttZWRpYWtpdHYxogIDTVhYqgILTWVkaWFraXQuVjHKAgtNZWRpYWtpdFxWMeICF01lZGlha2l0XFYxXEdQQk1ldGFkYXRh6gIMTWVkaWFraXQ6OlYxYgZwcm90bzM");
+  fileDesc("ChdtZWRpYWtpdC92MS9tZWRpYS5wcm90bxILbWVkaWFraXQudjEiPAoMUGFyc2VSZXF1ZXN0EhEKCXJhd19pbnB1dBgBIAEoCRIZChFwcmVmZXJyZWRfcXVhbGl0eRgCIAEoCSKlAgoNUGFyc2VSZXNwb25zZRIQCghwbGF0Zm9ybRgBIAEoCRIWCg5ub3JtYWxpemVkX3VybBgCIAEoCRINCgV0aXRsZRgDIAEoCRIOCgZhdXRob3IYBCABKAkSEQoJY292ZXJfdXJsGAUgASgJEhgKEGR1cmF0aW9uX3NlY29uZHMYBiABKAMSJAoEa2luZBgHIAEoDjIWLm1lZGlha2l0LnYxLk1lZGlhS2luZBInCgZhc3NldHMYCCADKAsyFy5tZWRpYWtpdC52MS5NZWRpYUFzc2V0EhMKC3Jlc29sdmVkX2J5GAkgASgJEiUKBXBhZ2VzGAogAygLMhYubWVkaWFraXQudjEuTWVkaWFQYWdlEhMKC2FjdGl2ZV9wYWdlGAsgASgFIlAKCU1lZGlhUGFnZRINCgVpbmRleBgBIAEoBRINCgV0aXRsZRgCIAEoCRIYChBkdXJhdGlvbl9zZWNvbmRzGAMgASgDEgsKA3VybBgEIAEoCSKeAQoKTWVkaWFBc3NldBIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRIRCgltaW1lX3R5cGUYAyABKAkSEQoJZXh0ZW5zaW9uGAQgASgJEhIKCnNpemVfYnl0ZXMYBSABKAMSEgoKZGlyZWN0X3VybBgGIAEoCRIRCglwcm94eV91cmwYByABKAkSFAoMcHJlZmVyX3Byb3h5GAggASgIIhYKFExpc3RQbGF0Zm9ybXNSZXF1ZXN0IkUKFUxpc3RQbGF0Zm9ybXNSZXNwb25zZRIsCglwbGF0Zm9ybXMYASADKAsyGS5tZWRpYWtpdC52MS5QbGF0Zm9ybUluZm8ieQoMUGxhdGZvcm1JbmZvEgoKAmlkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIWCg5kZWZhdWx0X3JlZ2lvbhgDIAEoCRIWCg5zdXBwb3J0c19hdWRpbxgEIAEoCBIXCg9zdXBwb3J0c19pbWFnZXMYBSABKAgiEQoPR2V0U3RhdHNSZXF1ZXN0IlQKEEdldFN0YXRzUmVzcG9uc2USFAoMdG90YWxfcGFyc2VzGAEgASgDEhQKDHRvZGF5X3BhcnNlcxgCIAEoAxIUCgx1bmlxdWVfaXRlbXMYAyABKAMqjAEKCU1lZGlhS2luZBIaChZNRURJQV9LSU5EX1VOU1BFQ0lGSUVEEAASFAoQTUVESUFfS0lORF9WSURFTxABEhQKEE1FRElBX0tJTkRfQVVESU8QAhIcChhNRURJQV9LSU5EX0lNQUdFX0dBTExFUlkQAxIZChVNRURJQV9LSU5EX01VTFRJX1BBUlQQBDL+AQoMTWVkaWFTZXJ2aWNlEkMKBVBhcnNlEhkubWVkaWFraXQudjEuUGFyc2VSZXF1ZXN0GhoubWVkaWFraXQudjEuUGFyc2VSZXNwb25zZSIDkAIBElsKDUxpc3RQbGF0Zm9ybXMSIS5tZWRpYWtpdC52MS5MaXN0UGxhdGZvcm1zUmVxdWVzdBoiLm1lZGlha2l0LnYxLkxpc3RQbGF0Zm9ybXNSZXNwb25zZSIDkAIBEkwKCEdldFN0YXRzEhwubWVkaWFraXQudjEuR2V0U3RhdHNSZXF1ZXN0Gh0ubWVkaWFraXQudjEuR2V0U3RhdHNSZXNwb25zZSIDkAIBQqwBCg9jb20ubWVkaWFraXQudjFCCk1lZGlhUHJvdG9QAVpAZ2l0aHViLmNvbS9zb2xhcmhlbGwvbWVkaWFraXQvYmFja2VuZC9nZW4vbWVkaWFraXQvdjE7bWVkaWFraXR2MaICA01YWKoCC01lZGlha2l0LlYxygILTWVkaWFraXRcVjHiAhdNZWRpYWtpdFxWMVxHUEJNZXRhZGF0YeoCDE1lZGlha2l0OjpWMWIGcHJvdG8z");
 
 /**
  * @generated from message mediakit.v1.ParseRequest
@@ -90,6 +90,20 @@ export type ParseResponse = Message<"mediakit.v1.ParseResponse"> & {
    * @generated from field: string resolved_by = 9;
    */
   resolvedBy: string;
+
+  /**
+   * Multi-part / episode entries when the media contains selectable parts (e.g. Bilibili P1..Pn).
+   *
+   * @generated from field: repeated mediakit.v1.MediaPage pages = 10;
+   */
+  pages: MediaPage[];
+
+  /**
+   * 1-based active part index matching pages[].index (0 if single-part).
+   *
+   * @generated from field: int32 active_page = 11;
+   */
+  activePage: number;
 };
 
 /**
@@ -98,6 +112,38 @@ export type ParseResponse = Message<"mediakit.v1.ParseResponse"> & {
  */
 export const ParseResponseSchema: GenMessage<ParseResponse> = /*@__PURE__*/
   messageDesc(file_mediakit_v1_media, 1);
+
+/**
+ * @generated from message mediakit.v1.MediaPage
+ */
+export type MediaPage = Message<"mediakit.v1.MediaPage"> & {
+  /**
+   * @generated from field: int32 index = 1;
+   */
+  index: number;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * @generated from field: int64 duration_seconds = 3;
+   */
+  durationSeconds: bigint;
+
+  /**
+   * @generated from field: string url = 4;
+   */
+  url: string;
+};
+
+/**
+ * Describes the message mediakit.v1.MediaPage.
+ * Use `create(MediaPageSchema)` to create a new message.
+ */
+export const MediaPageSchema: GenMessage<MediaPage> = /*@__PURE__*/
+  messageDesc(file_mediakit_v1_media, 2);
 
 /**
  * @generated from message mediakit.v1.MediaAsset
@@ -155,7 +201,7 @@ export type MediaAsset = Message<"mediakit.v1.MediaAsset"> & {
  * Use `create(MediaAssetSchema)` to create a new message.
  */
 export const MediaAssetSchema: GenMessage<MediaAsset> = /*@__PURE__*/
-  messageDesc(file_mediakit_v1_media, 2);
+  messageDesc(file_mediakit_v1_media, 3);
 
 /**
  * @generated from message mediakit.v1.ListPlatformsRequest
@@ -168,7 +214,7 @@ export type ListPlatformsRequest = Message<"mediakit.v1.ListPlatformsRequest"> &
  * Use `create(ListPlatformsRequestSchema)` to create a new message.
  */
 export const ListPlatformsRequestSchema: GenMessage<ListPlatformsRequest> = /*@__PURE__*/
-  messageDesc(file_mediakit_v1_media, 3);
+  messageDesc(file_mediakit_v1_media, 4);
 
 /**
  * @generated from message mediakit.v1.ListPlatformsResponse
@@ -185,7 +231,7 @@ export type ListPlatformsResponse = Message<"mediakit.v1.ListPlatformsResponse">
  * Use `create(ListPlatformsResponseSchema)` to create a new message.
  */
 export const ListPlatformsResponseSchema: GenMessage<ListPlatformsResponse> = /*@__PURE__*/
-  messageDesc(file_mediakit_v1_media, 4);
+  messageDesc(file_mediakit_v1_media, 5);
 
 /**
  * @generated from message mediakit.v1.PlatformInfo
@@ -222,7 +268,7 @@ export type PlatformInfo = Message<"mediakit.v1.PlatformInfo"> & {
  * Use `create(PlatformInfoSchema)` to create a new message.
  */
 export const PlatformInfoSchema: GenMessage<PlatformInfo> = /*@__PURE__*/
-  messageDesc(file_mediakit_v1_media, 5);
+  messageDesc(file_mediakit_v1_media, 6);
 
 /**
  * @generated from message mediakit.v1.GetStatsRequest
@@ -235,7 +281,7 @@ export type GetStatsRequest = Message<"mediakit.v1.GetStatsRequest"> & {
  * Use `create(GetStatsRequestSchema)` to create a new message.
  */
 export const GetStatsRequestSchema: GenMessage<GetStatsRequest> = /*@__PURE__*/
-  messageDesc(file_mediakit_v1_media, 6);
+  messageDesc(file_mediakit_v1_media, 7);
 
 /**
  * @generated from message mediakit.v1.GetStatsResponse
@@ -262,7 +308,7 @@ export type GetStatsResponse = Message<"mediakit.v1.GetStatsResponse"> & {
  * Use `create(GetStatsResponseSchema)` to create a new message.
  */
 export const GetStatsResponseSchema: GenMessage<GetStatsResponse> = /*@__PURE__*/
-  messageDesc(file_mediakit_v1_media, 7);
+  messageDesc(file_mediakit_v1_media, 8);
 
 /**
  * @generated from enum mediakit.v1.MediaKind

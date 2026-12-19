@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -46,6 +47,18 @@ type Service struct {
 	browser    *browserhttp.Client
 	dlpSem     chan struct{}
 	logger     *slog.Logger
+
+	kitesurfMu          sync.Mutex
+	kitesurfNextAllowed time.Time
+	kitesurfQuotaUntil  time.Time
+}
+
+// HasKitesurf reports whether this node has Cloudflare or self-hosted Kitesurf configured.
+func (s *Service) HasKitesurf() bool {
+	if s == nil {
+		return false
+	}
+	return (s.cfg.CFAccountID != "" && s.cfg.CFAPIToken != "") || s.cfg.SelfHostedKitesurf != ""
 }
 
 func NewService(cfg Config) *Service {
@@ -308,11 +321,29 @@ func (s *Service) RenderPage(
 }
 
 func (s *Service) renderViaCloudflareKitesurf(ctx context.Context, targetURL string) (string, int, error) {
+	if err := s.acquireKitesurfSlot(); err != nil {
+		return "", http.StatusTooManyRequests, err
+	}
+
 	endpoint := fmt.Sprintf(
 		"https://api.cloudflare.com/client/v4/accounts/%s/browser-rendering/content?browser=kitesurf",
 		url.PathEscape(s.cfg.CFAccountID),
 	)
-	payload, _ := json.Marshal(map[string]any{"url": targetURL})
+	body := map[string]any{
+		"url":                 targetURL,
+		"bestAttempt":         true,
+		"rejectResourceTypes": []string{"image", "media", "font", "stylesheet"},
+		"gotoOptions": map[string]any{
+			"timeout": 15000,
+		},
+	}
+	lower := strings.ToLower(targetURL)
+	if strings.Contains(lower, "xiaohongshu.com") || strings.Contains(lower, "xhslink.") ||
+		strings.Contains(lower, "douyin.com") || strings.Contains(lower, "kuaishou.com") {
+		body["userAgent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+	}
+
+	payload, _ := json.Marshal(body)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return "", 0, err
@@ -331,7 +362,8 @@ func (s *Service) renderViaCloudflareKitesurf(ctx context.Context, targetURL str
 		return "", resp.StatusCode, err
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return "", resp.StatusCode, errors.New("cloudflare kitesurf daily quota exceeded (429)")
+		s.noteKitesurfQuotaExhausted()
+		return "", resp.StatusCode, errors.New("cloudflare kitesurf quota/rate limit exceeded (429)")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", resp.StatusCode, fmt.Errorf("cloudflare kitesurf status %d: %s", resp.StatusCode, string(raw))
@@ -345,6 +377,27 @@ func (s *Service) renderViaCloudflareKitesurf(ctx context.Context, targetURL str
 		return envelope.Result, resp.StatusCode, nil
 	}
 	return string(raw), resp.StatusCode, nil
+}
+
+// acquireKitesurfSlot respects Cloudflare Free Browser Run limits (1 req / 10s, 10 min/day).
+func (s *Service) acquireKitesurfSlot() error {
+	now := time.Now()
+	s.kitesurfMu.Lock()
+	defer s.kitesurfMu.Unlock()
+	if now.Before(s.kitesurfQuotaUntil) {
+		return errors.New("cloudflare kitesurf in 429 cooldown")
+	}
+	if now.Before(s.kitesurfNextAllowed) {
+		return errors.New("cloudflare kitesurf free-tier 10s rate cooldown active")
+	}
+	s.kitesurfNextAllowed = now.Add(10 * time.Second)
+	return nil
+}
+
+func (s *Service) noteKitesurfQuotaExhausted() {
+	s.kitesurfMu.Lock()
+	s.kitesurfQuotaUntil = time.Now().Add(10 * time.Minute)
+	s.kitesurfMu.Unlock()
 }
 
 func (s *Service) renderViaSelfHosted(ctx context.Context, targetURL string) (string, int, error) {

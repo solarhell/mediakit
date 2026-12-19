@@ -50,6 +50,14 @@ type ParsedAsset struct {
 	PreferProxy bool
 }
 
+// ParsedPage represents a selectable part/episode in multi-part media (e.g. Bilibili P1..Pn).
+type ParsedPage struct {
+	Index           int32
+	Title           string
+	DurationSeconds int64
+	URL             string
+}
+
 // ParsedMedia is the unified output of any native platform parser.
 type ParsedMedia struct {
 	Platform        string
@@ -61,6 +69,8 @@ type ParsedMedia struct {
 	DurationSeconds int64
 	Kind            mediakitv1.MediaKind
 	Assets          []ParsedAsset
+	Pages           []ParsedPage
+	ActivePage      int32
 }
 
 // Parse dispatches to the native Go parser for supported platforms.
@@ -72,12 +82,18 @@ func Parse(ctx context.Context, platformID, rawURL string, fetcher Fetcher) (*Pa
 		return parseDouyin(ctx, rawURL, fetcher)
 	case "xiaohongshu":
 		return parseXiaohongshu(ctx, rawURL, fetcher)
+	case "kuaishou":
+		return parseKuaishou(ctx, rawURL, fetcher)
 	case "x":
 		return parseX(ctx, rawURL, fetcher)
 	case "wechat":
 		return parseWechat(ctx, rawURL, fetcher)
 	case "weibo":
 		return parseWeibo(ctx, rawURL, fetcher)
+	case "telegram":
+		return parseTelegram(ctx, rawURL, fetcher)
+	case "threads":
+		return parseThreads(ctx, rawURL, fetcher)
 	default:
 		return nil, ErrNoNativeParser
 	}
@@ -94,6 +110,8 @@ func ParseRenderedHTML(platformID, finalURL, html string) (*ParsedMedia, error) 
 			return parseDouyinRouterData(awemeID, html)
 		}
 		return nil, errors.New("douyin: rendered html missing router data")
+	case "kuaishou":
+		return parseKuaishouHTML(finalURL, html)
 	default:
 		return nil, ErrNoNativeParser
 	}
