@@ -1,12 +1,12 @@
 {
   "seo": {
-    "homeTitle": "MediaKit — 無料・透かしなし高画質動画・音声・画像保存ツール",
-    "homeDescription": "Bilibili・TikTok・X・Instagram・Threads・Telegram・抖音・小紅書・快手・Weibo・WeChat などの公開リンクから透かしなし高画質動画・音声・オリジナル画像を無料で保存。ログイン・拡張機能不要。"
+    "homeTitle": "MediaKit — 無料オンライン動画保存・抽出ツール",
+    "homeDescription": "無料オンライン動画保存・抽出ツール。Bilibili・TikTok・X・Instagram・Threads・Telegram・抖音・小紅書・快手・Weibo・WeChat などの公開リンクから透かしなし高画質動画・音声・画像をログイン不要ですぐ保存。"
   },
   "common": {
     "eyebrow": "無料 · ログイン不要 · 透かしなし",
-    "headline": "高画質動画・音声・画像を一括保存",
-    "subtitle": "公開リンクや共有テキストを貼り付けるだけで、高画質動画・音声・画像を数秒で抽出して保存できます。",
+    "headline": "オンライン動画保存・抽出",
+    "subtitle": "公開リンクを貼るだけで、透かしなしの高画質動画・音声・画像をすぐ抽出して保存できます。",
     "placeholder": "Bilibili・TikTok・X・Instagram・Threads・Telegram・小紅書などのリンクを貼り付け...",
     "platformPlaceholder": "{{platform}} の公開リンクまたは共有テキストを貼り付け...",
     "paste": "貼り付け",

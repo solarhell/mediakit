@@ -1,12 +1,12 @@
 {
   "seo": {
-    "homeTitle": "MediaKit — 免费无水印高清视频、音频与图集在线保存工具",
-    "homeDescription": "免费在线无水印高清视频、原声音频与图集保存工具。支持 B站、抖音、小红书、快手、微博、微信公众号、TikTok、X、Instagram、Threads、Telegram 公开链接解析，免登录即贴即下。"
+    "homeTitle": "MediaKit — 免费在线视频提取与无水印下载",
+    "homeDescription": "免费在线视频提取与无水印下载工具，支持 B站、抖音、小红书、快手、微博、微信公众号、TikTok、X、Instagram、Threads、Telegram 视频、音频与高清图集去水印提取，免登录即贴即下。"
   },
   "common": {
     "eyebrow": "免费 · 免登录 · 无水印",
-    "headline": "全平台高清视频与图集保存工具",
-    "subtitle": "粘贴公开分享链接或口令文案，秒级解析原画视频、音频与高清图片，打开即用。",
+    "headline": "在线视频提取",
+    "subtitle": "粘贴链接或分享口令，一键提取无水印高清视频、原声音频与图集。",
     "placeholder": "粘贴 B站、抖音、小红书、快手、微博、TikTok、X、Instagram、Threads、Telegram 链接...",
     "platformPlaceholder": "粘贴 {{platform}} 公开分享链接或口令文案...",
     "paste": "粘贴",

@@ -1,12 +1,12 @@
 {
   "seo": {
-    "homeTitle": "MediaKit — Free Watermark-Free HD Video, Audio & Image Downloader",
-    "homeDescription": "Save watermark-free HD videos, original audio tracks, and full-resolution image galleries from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram, Threads, Telegram and more. Free, fast, no login required."
+    "homeTitle": "MediaKit — Free Online Video & Media Downloader",
+    "homeDescription": "Free online video downloader to extract watermark-free HD videos, original audio, and image galleries from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram, Threads, Telegram and more. No login required."
   },
   "common": {
     "eyebrow": "Free · No Login · Watermark-Free",
-    "headline": "Save HD Videos, Audio & Galleries",
-    "subtitle": "Paste any publicly shared link or copy text to save original-quality media in seconds.",
+    "headline": "Online Video Downloader",
+    "subtitle": "Paste any public link to extract watermark-free HD videos, audio, and galleries in seconds.",
     "placeholder": "Paste a link from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram, Threads, Telegram...",
     "platformPlaceholder": "Paste a public {{platform}} link or share text...",
     "paste": "Paste",
