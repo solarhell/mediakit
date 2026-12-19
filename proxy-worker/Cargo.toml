@@ -8,12 +8,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-aes-gcm = "0.10"
-base64 = "0.22"
+aes-gcm = "0.11"
+base64 = "0.23"
 getrandom = { version = "0.2", features = ["js"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
+sha2 = "0.11"
 url = "2.5"
 worker = "0.9"
 
