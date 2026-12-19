@@ -24,7 +24,7 @@
     "@cloudflare/vite-plugin": "^1.72.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^6.0.0",
     "typescript": "^7.0.0",
     "vite": "^6.2.0",
     "wrangler": "^4.175.0"
