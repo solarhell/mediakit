@@ -7,7 +7,6 @@
     {
       "groupName": "buf & connectrpc",
       "matchManagers": [
-        "buf",
         "gomod",
         "npm"
       ],
