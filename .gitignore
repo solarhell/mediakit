@@ -21,5 +21,6 @@
 # Node / Web
 /web/node_modules/
 /web/dist/
+/web/dist-ssr/
 /web/.wrangler/
 *.tsbuildinfo

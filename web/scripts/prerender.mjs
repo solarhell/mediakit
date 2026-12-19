@@ -1,0 +1,54 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webRoot = path.resolve(__dirname, "..");
+const distDir = path.join(webRoot, "dist");
+const ssrDir = path.join(webRoot, "dist-ssr");
+const siteUrl = (process.env.VITE_SITE_URL || "https://mediakit.example.com").replace(/\/+$/, "");
+
+async function main() {
+  const templatePath = path.join(distDir, "index.html");
+  const template = await fs.readFile(templatePath, "utf8");
+
+  if (!template.includes("<!--SEO_HEAD-->") || !template.includes("<!--APP_HTML-->")) {
+    throw new Error("dist/index.html is missing <!--SEO_HEAD--> or <!--APP_HTML--> markers");
+  }
+
+  const serverEntryUrl = pathToFileURL(path.join(ssrDir, "entry-server.js")).href;
+  const {
+    getAllPrerenderPaths,
+    renderRoute,
+    generateSitemapXml,
+    generateRobotsTxt
+  } = await import(serverEntryUrl);
+
+  const routes = getAllPrerenderPaths();
+  for (const routePath of routes) {
+    const { htmlLang, headTags, appHtml } = renderRoute(routePath, siteUrl);
+    const html = template
+      .replace(/<html lang="[^"]*">/, `<html lang="${htmlLang}">`)
+      .replace("<!--SEO_HEAD-->", () => headTags)
+      .replace("<!--APP_HTML-->", () => appHtml);
+
+    const outFile =
+      routePath === "/"
+        ? templatePath
+        : path.join(distDir, routePath.replace(/^\/+/, ""), "index.html");
+
+    await fs.mkdir(path.dirname(outFile), { recursive: true });
+    await fs.writeFile(outFile, html, "utf8");
+  }
+
+  await fs.writeFile(path.join(distDir, "sitemap.xml"), generateSitemapXml(siteUrl), "utf8");
+  await fs.writeFile(path.join(distDir, "robots.txt"), generateRobotsTxt(siteUrl), "utf8");
+  await fs.rm(ssrDir, { recursive: true, force: true });
+
+  console.log(`Prerendered ${routes.length} routes + sitemap.xml + robots.txt for ${siteUrl}`);
+}
+
+main().catch((err) => {
+  console.error("Prerender failed:", err);
+  process.exit(1);
+});

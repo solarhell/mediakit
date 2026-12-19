@@ -1,0 +1,298 @@
+{
+  "seo": {
+    "homeTitle": "MediaKit — Free Watermark-Free HD Video, Audio & Image Downloader",
+    "homeDescription": "Save watermark-free HD videos, original audio tracks, and full-resolution image galleries from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram, Threads, Telegram and more. Free, fast, no login required."
+  },
+  "common": {
+    "eyebrow": "Free · No Login · Watermark-Free",
+    "headline": "Save HD Videos, Audio & Galleries",
+    "subtitle": "Paste any publicly shared link or copy text to save original-quality media in seconds.",
+    "placeholder": "Paste a link from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram, Threads, Telegram...",
+    "platformPlaceholder": "Paste a public {{platform}} link or share text...",
+    "paste": "Paste",
+    "clear": "Clear",
+    "parse": "Parse",
+    "parsing": "Parsing...",
+    "download": "Download",
+    "copy": "Copy Link",
+    "copied": "Copied",
+    "preview": "Preview",
+    "hidePreview": "Hide Preview",
+    "gallery": "Image Gallery",
+    "openAll": "Open All Images",
+    "parts": "Parts",
+    "supported": "Supported Platforms",
+    "allPlatforms": "All Platforms",
+    "duration": "Duration",
+    "backHome": "← Back to Home",
+    "statsLine": "{{total}} parses served · {{today}} today",
+    "howToTitle": "How to Save {{platform}} Media in 3 Steps",
+    "howToSteps": [
+      "Open the public post on {{platform}} and copy its share link or share text.",
+      "Paste the link into the input box above and click Parse.",
+      "Preview online or save the HD video, audio track, or original images directly."
+    ],
+    "historyTitle": "My Parse History",
+    "historyNote": "Stored locally in this browser only — fully under your control",
+    "historyAll": "All",
+    "historyPinned": "Pinned",
+    "historySearch": "Filter by title, author, or site...",
+    "historyExport": "Export JSON",
+    "historyClear": "Clear All",
+    "historyConfirmClear": "Clear all locally saved records?",
+    "historyShowAll": "Show all ({{count}})",
+    "historyCollapse": "Show less",
+    "historyPin": "Pin",
+    "historyUnpin": "Unpin",
+    "historyCopyUrl": "Copy URL",
+    "historyDelete": "Delete",
+    "historyEmptyFilter": "No matching records",
+    "imagesCount_one": "{{count}} image",
+    "imagesCount_other": "{{count}} images",
+    "filesCount_one": "{{count}} file",
+    "filesCount_other": "{{count}} files",
+    "justNow": "just now",
+    "minutesAgo": "{{count}}m ago",
+    "hoursAgo": "{{count}}h ago",
+    "daysAgo": "{{count}}d ago",
+    "features": [
+      { "title": "Original Quality", "desc": "Save watermark-free HD videos, audio tracks, and full galleries" },
+      { "title": "Paste & Go", "desc": "Works with raw URLs or share copy — no account or extension required" },
+      { "title": "Every Device", "desc": "Preview and download smoothly on desktop and mobile browsers" }
+    ],
+    "faqTitle": "FAQ",
+    "faqs": [
+      {
+        "q": "What formats are supported?",
+        "a": "Public videos (MP4), audio tracks (MP3/M4A), and full-resolution image galleries across major social platforms."
+      },
+      {
+        "q": "Do I need an account or browser extension?",
+        "a": "No. Paste the link or app share copy directly in your mobile or desktop browser."
+      },
+      {
+        "q": "Why did a link fail to parse?",
+        "a": "Private, login-only, or deleted posts cannot be accessed. For temporary network hiccups, simply try again."
+      },
+      {
+        "q": "Are downloaded files or history uploaded to your servers?",
+        "a": "Never. No media files are archived on our servers, and your parse history stays strictly inside your own browser."
+      }
+    ],
+    "footer": {
+      "privacy": "Privacy Policy",
+      "terms": "Terms",
+      "dmca": "DMCA"
+    }
+  },
+  "platforms": {
+    "bilibili": "Bilibili",
+    "douyin": "Douyin",
+    "xiaohongshu": "Xiaohongshu",
+    "kuaishou": "Kuaishou",
+    "weibo": "Weibo",
+    "wechat": "WeChat",
+    "tiktok": "TikTok",
+    "x": "X / Twitter",
+    "instagram": "Instagram",
+    "threads": "Threads",
+    "telegram": "Telegram",
+    "youtube": "YouTube",
+    "generic": "More Sites"
+  },
+  "platformPages": {
+    "bilibili": {
+      "title": "Bilibili Video & Audio Downloader — Multi-Part Support | MediaKit",
+      "description": "Free online Bilibili video (MP4) and standalone M4A audio downloader. Supports b23.tv short links and multi-part episode switching without login.",
+      "h1": "Bilibili HD Video & Audio Downloader",
+      "subtitle": "Supports BV links, b23.tv short links, and multi-part collections — extract HD MP4 and M4A audio in one click.",
+      "highlights": [
+        "Provides both HD MP4 video and standalone M4A audio tracks",
+        "Detects multi-part videos and lets you switch parts directly on the page",
+        "No login or app needed on desktop and mobile browsers"
+      ],
+      "faqs": [
+        { "q": "Does it support b23.tv mobile share links?", "a": "Yes. Paste the full share text or b23.tv short URL and MediaKit automatically resolves the video and part number." },
+        { "q": "Can I download audio only from a Bilibili video?", "a": "Yes. Every resolved video includes a standalone M4A audio track ready to save." }
+      ]
+    },
+    "douyin": {
+      "title": "Douyin Watermark-Free Video & Slides Downloader | MediaKit",
+      "description": "Download watermark-free 1080p Douyin videos, photo notes, and background audio directly from v.douyin.com share text.",
+      "h1": "Douyin Watermark-Free Video & Photo Downloader",
+      "subtitle": "Paste Douyin share text or v.douyin.com short links to save original 1080p MP4 videos and image slides without watermarks.",
+      "highlights": [
+        "Automatically extracts URLs from raw Douyin app share copy",
+        "Downloads watermark-free 1080p MP4 video and original audio",
+        "Supports Douyin image galleries and slide notes"
+      ],
+      "faqs": [
+        { "q": "Do I need to strip extra text from Douyin share copy?", "a": "No. Paste the entire share text directly and the link will be detected automatically." },
+        { "q": "Why does a Douyin link say not found?", "a": "Deleted or private posts cannot be accessed publicly and return a clear not-found notice." }
+      ]
+    },
+    "xiaohongshu": {
+      "title": "Xiaohongshu (RedNote) No-Watermark Image, Video & LivePhoto Downloader | MediaKit",
+      "description": "Save full-resolution watermark-free Xiaohongshu (RedNote) photo galleries, videos, and LivePhotos from xhslink or explore links.",
+      "h1": "Xiaohongshu (RedNote) HD Media Downloader",
+      "subtitle": "Paste Xiaohongshu explore or xhslink share URLs to save original-resolution photos, videos, and LivePhotos without watermarks.",
+      "highlights": [
+        "Extracts every full-resolution photo from multi-image notes",
+        "Supports both standard video posts and LivePhoto motion clips",
+        "Local history preserves full share tokens for reliable re-parsing"
+      ],
+      "faqs": [
+        { "q": "Do Xiaohongshu links need share parameters?", "a": "Standard links copied from the Xiaohongshu app or web already include the access token needed for smooth parsing." },
+        { "q": "Can I open all images from a gallery note at once?", "a": "Yes. All images appear in a clean gallery with individual download and open-all buttons." }
+      ]
+    },
+    "kuaishou": {
+      "title": "Kuaishou Watermark-Free Video Downloader | MediaKit",
+      "description": "Save watermark-free Kuaishou videos and audio tracks online from v.kuaishou.com share links without login.",
+      "h1": "Kuaishou Watermark-Free Video Downloader",
+      "subtitle": "Paste Kuaishou share copy or v.kuaishou.com links to extract clean HD MP4 videos and original audio.",
+      "highlights": [
+        "Expands Kuaishou short links and selects the highest quality stream",
+        "Includes original soundtrack audio when available",
+        "Works directly in any desktop or mobile browser"
+      ],
+      "faqs": [
+        { "q": "Can I paste the full share text from the Kuaishou app?", "a": "Yes. The link is extracted automatically from any copied share message." },
+        { "q": "Are downloaded Kuaishou videos watermark-free?", "a": "MediaKit selects the clean original video stream whenever publicly available." }
+      ]
+    },
+    "weibo": {
+      "title": "Weibo HD Video & Original Photo Downloader | MediaKit",
+      "description": "Free online Weibo video and image gallery downloader supporting weibo.com, m.weibo.cn, and mobile share links.",
+      "h1": "Weibo HD Video & Photo Gallery Downloader",
+      "subtitle": "Save HD MP4 videos and full-resolution image sets from desktop or mobile Weibo share links.",
+      "highlights": [
+        "Supports weibo.com, m.weibo.cn, and mobile app share links",
+        "Automatically picks the highest available HD MP4 stream",
+        "Extracts full multi-photo posts in original quality"
+      ],
+      "faqs": [
+        { "q": "Do links shared from the Weibo mobile app work?", "a": "Yes. Both mobile share links and standard web status URLs are supported." },
+        { "q": "Does it support image-only Weibo posts?", "a": "Yes. All full-resolution photos from the post are listed in a gallery." }
+      ]
+    },
+    "wechat": {
+      "title": "WeChat Article Original Image Downloader | MediaKit",
+      "description": "Extract and save all original high-resolution images from public mp.weixin.qq.com WeChat Official Account articles.",
+      "h1": "WeChat Article HD Image Extractor",
+      "subtitle": "Paste any public mp.weixin.qq.com article link to preview and save all embedded original images.",
+      "highlights": [
+        "Extracts full-resolution article images while filtering tiny UI icons",
+        "Direct browser preview and lossless original-quality download",
+        "No WeChat desktop client or screenshot cropping needed"
+      ],
+      "faqs": [
+        { "q": "Are images compressed when saved?", "a": "No. Original image assets are fetched directly in full resolution." },
+        { "q": "Can it extract all images from a long article?", "a": "Yes. Every content image in the article is displayed in order." }
+      ]
+    },
+    "tiktok": {
+      "title": "TikTok Watermark-Free HD Video & Audio Downloader | MediaKit",
+      "description": "Download TikTok videos without watermarks in HD MP4 and extract audio online. Supports vm.tiktok.com and vt.tiktok.com links.",
+      "h1": "TikTok Watermark-Free HD Video Downloader",
+      "subtitle": "Paste any public TikTok URL or mobile share link to save clean HD MP4 videos and audio in seconds.",
+      "highlights": [
+        "Supports full TikTok URLs and vm/vt short share links",
+        "Saves clean MP4 video with inline browser playback preview",
+        "100% browser-based — no extension or account required"
+      ],
+      "faqs": [
+        { "q": "Do TikTok mobile share links work?", "a": "Yes, vm.tiktok.com and vt.tiktok.com short links expand automatically." },
+        { "q": "Can I preview the video before downloading?", "a": "Yes, click Preview after parsing to play directly in your browser." }
+      ]
+    },
+    "x": {
+      "title": "X (Twitter) HD Video, GIF & Original Photo Downloader | MediaKit",
+      "description": "Save HD MP4 videos, GIFs, and original-resolution photos from public X / Twitter posts. Supports x.com, twitter.com, and t.co links.",
+      "h1": "X (Twitter) Video & Photo Downloader",
+      "subtitle": "Paste any public x.com or twitter.com post URL to save HD MP4 videos and full-resolution images.",
+      "highlights": [
+        "Works with x.com, twitter.com, and t.co short links",
+        "Extracts the highest-resolution MP4 video and every attached photo",
+        "Fast browser preview and one-click download on mobile or desktop"
+      ],
+      "faqs": [
+        { "q": "Can it download from protected X accounts?", "a": "No. Only publicly visible posts can be parsed." },
+        { "q": "Does it support multi-photo posts?", "a": "Yes, all attached original photos are returned in a gallery." }
+      ]
+    },
+    "instagram": {
+      "title": "Instagram Reels & Post HD Video Downloader | MediaKit",
+      "description": "Free online Instagram Reels and public post video/photo downloader. Save original-quality MP4 without logging in.",
+      "h1": "Instagram Reels & Post Downloader",
+      "subtitle": "Paste public Instagram Reels or post links to preview and download HD MP4 videos effortlessly.",
+      "highlights": [
+        "Supports Instagram Reels and public video posts",
+        "No Instagram login or third-party app installation",
+        "Works smoothly across iOS, Android, and desktop browsers"
+      ],
+      "faqs": [
+        { "q": "Does it work with Instagram Reels?", "a": "Yes, copy the public Reels link and paste it above." },
+        { "q": "Are private Instagram accounts supported?", "a": "No, only publicly accessible posts and Reels are supported." }
+      ]
+    },
+    "threads": {
+      "title": "Threads Video & Carousel Image Downloader | MediaKit",
+      "description": "Save HD MP4 videos and full photo carousels from public Threads posts (threads.net and threads.com) with no login.",
+      "h1": "Threads Video & Image Gallery Downloader",
+      "subtitle": "Paste any public Threads post URL to extract original MP4 videos and complete carousel galleries.",
+      "highlights": [
+        "Supports both threads.net and threads.com links",
+        "Handles single videos as well as multi-image carousels",
+        "No Meta login required — instant browser download"
+      ],
+      "faqs": [
+        { "q": "Does it extract all images in a Threads carousel?", "a": "Yes, every content photo is extracted while excluding profile avatars." },
+        { "q": "Do I need to sign in to Threads?", "a": "No, public Threads posts parse immediately without sign-in." }
+      ]
+    },
+    "telegram": {
+      "title": "Telegram Public Channel Video & Photo Downloader | MediaKit",
+      "description": "Download videos and photos from public Telegram channels using t.me message links — no Telegram app login required.",
+      "h1": "Telegram Public Channel Media Downloader",
+      "subtitle": "Paste a public t.me channel message link to preview and save original MP4 videos or photos directly.",
+      "highlights": [
+        "Supports public t.me and telegram.me channel video messages",
+        "Also extracts single and multi-photo channel posts",
+        "Supports fast range-based streaming preview and download"
+      ],
+      "faqs": [
+        { "q": "Which Telegram links are supported?", "a": "Public channel post links (such as https://t.me/channel/123) are supported. Private groups cannot be accessed." },
+        { "q": "Do I need the Telegram app installed?", "a": "No, public channel media downloads directly in your browser." }
+      ]
+    }
+  },
+  "legal": {
+    "privacy": {
+      "title": "Privacy Policy",
+      "description": "MediaKit Privacy Policy — zero media archiving, browser-only history, and analytics/ad cookie notice.",
+      "paragraphs": [
+        "MediaKit respects your privacy. No account or login is required, and we do not host or store any downloaded media files on our servers.",
+        "For convenience, your parse history is stored locally in your own browser (localStorage) only, where you can export, remove individual entries, or clear everything at any time.",
+        "We may use third-party analytics and advertising services such as Google Analytics, Cloudflare Web Analytics, and Google AdSense. These partners may use cookies to measure traffic and serve relevant ads. You can manage or opt out of personalized advertising through your browser or Google Ads Settings."
+      ]
+    },
+    "terms": {
+      "title": "Terms of Service",
+      "description": "MediaKit Terms of Service and acceptable personal backup guidelines.",
+      "paragraphs": [
+        "MediaKit is provided strictly as a personal backup and format-inspection utility for publicly shared links. By using this site, you agree to comply with all applicable laws and the terms of the source platforms.",
+        "You are solely responsible for ensuring you have the right to save and use any media (such as backing up your own creations or fair-use personal reference). Commercial redistribution or copyright infringement is strictly prohibited.",
+        "This service is provided 'as is' without warranties of any kind regarding uptime or third-party platform availability."
+      ]
+    },
+    "dmca": {
+      "title": "Copyright & DMCA Notice",
+      "description": "MediaKit Copyright Policy and DMCA takedown contact procedure.",
+      "paragraphs": [
+        "MediaKit does not host, store, or archive any copyrighted media files. All links resolved by this tool point directly to publicly accessible third-party sources.",
+        "We respect intellectual property rights. If you are a copyright owner or authorized agent and wish to request removal or domain blocking, please contact the site administrator with proof of ownership and the specific URLs so we can take prompt action."
+      ]
+    }
+  }
+}

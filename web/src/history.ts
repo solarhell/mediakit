@@ -48,6 +48,7 @@ export function sortHistory(items: HistoryItem[]): HistoryItem[] {
 }
 
 export function loadHistory(): HistoryItem[] {
+  if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
     if (!raw) return [];
@@ -74,6 +75,7 @@ export function loadHistory(): HistoryItem[] {
  */
 export function saveHistory(items: HistoryItem[]): HistoryItem[] {
   const sorted = sortHistory(items);
+  if (typeof window === "undefined") return sorted;
   let candidate = sorted;
   while (true) {
     try {
