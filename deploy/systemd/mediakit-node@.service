@@ -1,5 +1,5 @@
 [Unit]
-Description=MediaKit Regional Worker Node
+Description=MediaKit Regional Node Service (slot %i)
 After=network-online.target
 Wants=network-online.target
 
@@ -8,15 +8,15 @@ Type=simple
 User=mediakit
 Group=mediakit
 RuntimeDirectory=mediakit
-PIDFile=/run/mediakit/node.pid
+RuntimeDirectoryPreserve=yes
+Environment=MEDIAKIT_SLOT=%i
 EnvironmentFile=/etc/mediakit/node.env
-ExecStart=/opt/mediakit/bin/mediakit -mode node -addr 127.0.0.1:8081 -pid-file /run/mediakit/node.pid
-ExecReload=/bin/kill -s HUP $MAINPID
-Restart=always
+ExecStart=/opt/mediakit/bin/mediakit -mode node -addr 127.0.0.1:8081 -upgrade-socket /run/mediakit/node.sock
+Restart=on-failure
 RestartSec=3
-TimeoutStopSec=45s
+TimeoutStopSec=30s
 KillMode=mixed
-MemoryMax=512M
+MemoryMax=256M
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

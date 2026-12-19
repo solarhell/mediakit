@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/cloudflare/tableflip"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
@@ -22,6 +22,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/auth"
 	"github.com/solarhell/mediakit/backend/internal/controller"
 	"github.com/solarhell/mediakit/backend/internal/gateway"
+	"github.com/solarhell/mediakit/backend/internal/hotupgrade"
 	"github.com/solarhell/mediakit/backend/internal/node"
 	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
@@ -43,10 +44,11 @@ func main() {
 		mode            = flag.String("mode", envOr("MEDIAKIT_MODE", "all"), "run mode: all | gateway | node")
 		addr            = flag.String("addr", envOr("MEDIAKIT_ADDR", "127.0.0.1:8080"), "main listen address")
 		managementAddr  = flag.String("management-addr", envOr("MEDIAKIT_MANAGEMENT_ADDR", ""), "optional loopback management/status listen address")
-		pidFile         = flag.String("pid-file", envOr("MEDIAKIT_PID_FILE", ""), "optional PID file for tableflip zero-downtime upgrades")
+		upgradeSocket   = flag.String("upgrade-socket", envOr("MEDIAKIT_UPGRADE_SOCKET", ""), "optional unix socket path for zero-downtime SCM_RIGHTS dual-slot handover")
 		dbPath          = flag.String("db-path", envOr("MEDIAKIT_DB_PATH", ""), "optional SQLite path for permanent metadata & stats")
 		nodeID          = flag.String("node-id", envOr("MEDIAKIT_NODE_ID", "local-node"), "node identifier")
 		region          = flag.String("region", envOr("MEDIAKIT_REGION", "default"), "node region tag")
+		slot            = flag.String("slot", envOr("MEDIAKIT_SLOT", ""), "optional systemd dual-slot identifier (a | b)")
 		corsOrigin      = flag.String("cors-origin", envOr("MEDIAKIT_CORS_ORIGIN", "*"), "Access-Control-Allow-Origin")
 		nodesConfig     = flag.String("nodes-json", os.Getenv("MEDIAKIT_NODES_JSON"), "JSON array of remote nodes for gateway")
 		reconcilePeriod = flag.Duration("reconcile-interval", 60*time.Second, "node health reconciliation interval")
@@ -57,39 +59,16 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
-	upg, err := tableflip.New(tableflip.Options{PIDFile: *pidFile})
-	if err != nil {
-		logger.Error("failed to initialize tableflip upgrader", "error", err)
-		os.Exit(1)
-	}
-	defer upg.Stop()
-
-	// Handle SIGHUP for zero-downtime binary reload and SIGINT/SIGTERM for graceful shutdown.
-	go func() {
-		sigCh := make(chan os.Signal, 2)
-		signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-		for sig := range sigCh {
-			switch sig {
-			case syscall.SIGHUP:
-				logger.Info("received SIGHUP, starting tableflip zero-downtime upgrade", "pid", os.Getpid(), "version", version)
-				if err := upg.Upgrade(); err != nil {
-					logger.Error("tableflip upgrade failed", "error", err)
-				}
-			case syscall.SIGINT, syscall.SIGTERM:
-				logger.Info("received shutdown signal", "signal", sig.String(), "pid", os.Getpid())
-				upg.Stop()
-				return
-			}
-		}
-	}()
-
+	startupMode := hotupgrade.ModeCold
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"version": version,
-			"pid":     os.Getpid(),
+			"ok":           true,
+			"version":      version,
+			"pid":          os.Getpid(),
+			"slot":         *slot,
+			"startup_mode": string(startupMode),
 		})
 	})
 
@@ -171,53 +150,80 @@ func main() {
 		logger.Info("registered MediaService", "path", path, "remote_nodes", len(remoteNodes))
 	}
 
-	ln, err := upg.Listen("tcp", *addr)
+	specs := []hotupgrade.ListenerSpec{{Name: "api", Addr: *addr}}
+	if *managementAddr != "" {
+		specs = append(specs, hotupgrade.ListenerSpec{Name: "mgmt", Addr: *managementAddr})
+	}
+
+	acquired, err := hotupgrade.Acquire(context.Background(), *upgradeSocket, specs, version)
 	if err != nil {
-		logger.Error("failed to listen on main address", "addr", *addr, "error", err)
+		logger.Error("failed to acquire listeners", "upgrade_socket", *upgradeSocket, "error", err)
 		os.Exit(1)
 	}
+	startupMode = acquired.Mode
 
 	srv := &http.Server{
 		Handler:           h2c.NewHandler(withCORS(mux, *corsOrigin), &http2.Server{}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	go func() {
-		logger.Info("mediakit server listening", "addr", *addr, "mode", *mode, "version", version, "pid", os.Getpid())
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server error", "error", err)
-			upg.Stop()
-		}
-	}()
+	apiErr := startServingHTTP(srv, acquired.Listeners["api"])
 
 	var mgmtSrv *http.Server
+	var mgmtErr <-chan error
 	if *managementAddr != "" {
-		mgmtLn, err := upg.Listen("tcp", *managementAddr)
-		if err != nil {
-			logger.Error("failed to listen on management address", "addr", *managementAddr, "error", err)
-			os.Exit(1)
-		}
-		mgmtMux := buildManagementMux(startedAt, *mode, reconciler, gw, dbStore)
+		mgmtMux := buildManagementMux(startedAt, *mode, *slot, startupMode, reconciler, gw, dbStore)
 		mgmtSrv = &http.Server{
 			Handler:           mgmtMux,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
-		go func() {
-			logger.Info("mediakit management server listening", "addr", *managementAddr)
-			if err := mgmtSrv.Serve(mgmtLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				logger.Error("management server error", "error", err)
-			}
-		}()
+		mgmtErr = startServingHTTP(mgmtSrv, acquired.Listeners["mgmt"])
+		logger.Info("mediakit management server listening", "addr", *managementAddr, "slot", *slot)
 	}
 
-	if err := upg.Ready(); err != nil {
-		logger.Error("tableflip ready failed", "error", err)
+	upgradeSrv, err := acquired.Complete()
+	if err != nil {
+		acquired.Abort()
+		logger.Error("failed to complete hotupgrade handover", "error", err)
 		os.Exit(1)
 	}
+	defer func() { _ = upgradeSrv.Close() }()
 
-	<-upg.Exit()
-	// Stop background reconciliation immediately so the old process never duplicates work
-	// while draining in-flight HTTP requests during a tableflip handoff.
+	upgradeCtx, cancelUpgrade := context.WithCancel(context.Background())
+	defer cancelUpgrade()
+	go upgradeSrv.Serve(upgradeCtx)
+
+	logger.Info("mediakit server listening",
+		"addr", *addr,
+		"mode", *mode,
+		"version", version,
+		"slot", *slot,
+		"startup_mode", string(startupMode),
+		"upgrade_socket", *upgradeSocket,
+		"pid", os.Getpid(),
+	)
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case sig := <-sigCh:
+		logger.Info("received shutdown signal, draining", "signal", sig.String(), "slot", *slot, "pid", os.Getpid())
+	case <-upgradeSrv.Draining():
+		logger.Info("successor slot took over listeners, draining and exiting", "slot", *slot, "pid", os.Getpid())
+	case err := <-apiErr:
+		if err != nil {
+			logger.Error("api server error", "error", err)
+		}
+	case err := <-mgmtErr:
+		if err != nil {
+			logger.Error("management server error", "error", err)
+		}
+	}
+
+	cancelUpgrade()
 	cancelReconcile()
+	_ = upgradeSrv.Close()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -228,10 +234,29 @@ func main() {
 	if dbStore != nil {
 		_ = dbStore.Close()
 	}
-	logger.Info("mediakit server drained and stopped", "pid", os.Getpid())
+	logger.Info("mediakit server drained and stopped", "slot", *slot, "pid", os.Getpid())
 }
 
-func buildManagementMux(startedAt time.Time, mode string, reconciler *controller.Reconciler, gw *gateway.Service, dbStore *store.Store) *http.ServeMux {
+func startServingHTTP(srv *http.Server, ln net.Listener) <-chan error {
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+	return errCh
+}
+
+func buildManagementMux(
+	startedAt time.Time,
+	mode string,
+	slot string,
+	startupMode hotupgrade.Mode,
+	reconciler *controller.Reconciler,
+	gw *gateway.Service,
+	dbStore *store.Store,
+) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		var statsSummary store.Summary
@@ -243,6 +268,8 @@ func buildManagementMux(startedAt time.Time, mode string, reconciler *controller
 			"version":        version,
 			"pid":            os.Getpid(),
 			"mode":           mode,
+			"slot":           slot,
+			"startup_mode":   string(startupMode),
 			"started_at":     startedAt,
 			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
 			"nodes":          reconciler.Snapshot(),

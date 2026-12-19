@@ -1,5 +1,5 @@
 [Unit]
-Description=MediaKit Gateway & Node Service
+Description=MediaKit Gateway & Node Service (slot %i)
 After=network-online.target
 Wants=network-online.target
 
@@ -8,12 +8,12 @@ Type=simple
 User=mediakit
 Group=mediakit
 RuntimeDirectory=mediakit
+RuntimeDirectoryPreserve=yes
 StateDirectory=mediakit
-PIDFile=/run/mediakit/gateway.pid
+Environment=MEDIAKIT_SLOT=%i
 EnvironmentFile=/etc/mediakit/gateway.env
-ExecStart=/opt/mediakit/bin/mediakit -mode all -addr 127.0.0.1:8080 -management-addr 127.0.0.1:8089 -pid-file /run/mediakit/gateway.pid -db-path /var/lib/mediakit/mediakit.db
-ExecReload=/bin/kill -s HUP $MAINPID
-Restart=always
+ExecStart=/opt/mediakit/bin/mediakit -mode all -addr 127.0.0.1:8080 -management-addr 127.0.0.1:8089 -upgrade-socket /run/mediakit/gateway.sock -db-path /var/lib/mediakit/mediakit.db
+Restart=on-failure
 RestartSec=3
 TimeoutStopSec=45s
 KillMode=mixed
