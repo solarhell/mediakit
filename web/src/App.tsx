@@ -1063,6 +1063,20 @@ export function App({ initialPath }: AppProps) {
                   ))}
                 </div>
               </section>
+
+              <section className="free-service-banner" aria-label={t("common.freeService.title")}>
+                <div className="free-service-head">
+                  <span className="free-service-badge">{t("common.freeService.title")}</span>
+                  <ul className="free-service-perks">
+                    {(t("common.freeService.perks", { returnObjects: true }) as string[]).map(
+                      (perk) => (
+                        <li key={perk}>{perk}</li>
+                      )
+                    )}
+                  </ul>
+                </div>
+                <p className="free-service-note">{t("common.freeService.adNotice")}</p>
+              </section>
             </>
           )}
         </>

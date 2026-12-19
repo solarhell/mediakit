@@ -97,6 +97,11 @@
         "a": "Never. No media files are archived on our servers, and your parse history stays strictly inside your own browser."
       }
     ],
+    "freeService": {
+      "title": "Free Forever",
+      "perks": ["100% Free to Use", "No Sign-Up Required", "Unlimited Downloads"],
+      "adNotice": "Supported by display ads to cover server and bandwidth costs"
+    },
     "footer": {
       "privacy": "Privacy Policy",
       "terms": "Terms",
