@@ -119,7 +119,7 @@ export function App({ initialPath }: AppProps) {
   const [historyFilter, setHistoryFilter] = useState<"all" | "pinned">("all");
   const [historyQuery, setHistoryQuery] = useState("");
   const [historyExpanded, setHistoryExpanded] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
   const [adblockModalOpen, setAdblockModalOpen] = useState(false);
   const [adblockChecking, setAdblockChecking] = useState(false);
   const [adblockStillBlocked, setAdblockStillBlocked] = useState(false);
@@ -216,7 +216,7 @@ export function App({ initialPath }: AppProps) {
     let cancelled = false;
     setLoadingItem(true);
     setError(null);
-    setShowPreview(false);
+    setShowPreview(true);
 
     mediaClient
       .getMedia({ shortId: route.shortId })
@@ -336,7 +336,7 @@ export function App({ initialPath }: AppProps) {
 
     setLoading(true);
     setError(null);
-    setShowPreview(false);
+    setShowPreview(true);
     try {
       const resp = await mediaClient.parse({ rawInput: trimmed });
       loadedShortIdRef.current = resp.shortId || null;
@@ -664,7 +664,7 @@ export function App({ initialPath }: AppProps) {
           {result && (
             <section className="card">
               <div className="meta">
-                {result.coverUrl && (
+                {result.coverUrl && !(showPreview && primaryVideo) && (
                   <img className="cover" src={result.coverUrl} alt={result.title} />
                 )}
                 <div className="info">

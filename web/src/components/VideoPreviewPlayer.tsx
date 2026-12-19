@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, type SyntheticEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Video, VideoPlayer, VideoSkin } from "@videojs/react/video";
 import "@videojs/react/video/skin.css";
@@ -7,7 +7,7 @@ import { PlayerI18nProvider, toPlayerLocale } from "./playerI18n";
 
 const HlsVideoElement = lazy(() => import("./HlsVideoElement"));
 
-type MediaPlayerState = "loading" | "buffering" | "playing" | "error";
+type MediaPlayerState = "idle" | "buffering" | "playing" | "error";
 
 export interface VideoPreviewPlayerProps {
   src: string;
@@ -33,32 +33,36 @@ export default function VideoPreviewPlayer({
   lang
 }: VideoPreviewPlayerProps) {
   const { t } = useTranslation();
-  const [mediaState, setMediaState] = useState<MediaPlayerState>("loading");
+  const [mediaState, setMediaState] = useState<MediaPlayerState>("idle");
   const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
-    setMediaState("loading");
+    setMediaState("idle");
   }, [src]);
 
   const useHls = isHlsStream(src, mimeType);
   const mediaProps = {
     src,
     poster: poster || undefined,
-    autoPlay: true,
+    autoPlay: false,
     playsInline: true,
-    preload: "auto" as const,
+    preload: "metadata" as const,
     ...(useHls ? { crossOrigin: "anonymous" as const } : {}),
-    onLoadStart: () => setMediaState("loading"),
+    onPlay: (e: SyntheticEvent<HTMLVideoElement>) => {
+      if (e.currentTarget.readyState < 3) {
+        setMediaState("buffering");
+      }
+    },
     onWaiting: () => setMediaState("buffering"),
     onStalled: () => setMediaState("buffering"),
-    onLoadedData: () => setMediaState("playing"),
-    onCanPlay: () => setMediaState("playing"),
     onPlaying: () => setMediaState("playing"),
+    onCanPlay: () => setMediaState((prev) => (prev === "buffering" ? "playing" : prev)),
+    onPause: () => setMediaState((prev) => (prev === "error" ? prev : "idle")),
     onError: () => setMediaState("error")
   };
 
   function handleRetry() {
-    setMediaState("loading");
+    setMediaState("idle");
     setRetryNonce((n) => n + 1);
   }
 
@@ -78,12 +82,10 @@ export default function VideoPreviewPlayer({
         </VideoPlayer>
       </PlayerI18nProvider>
 
-      {(mediaState === "loading" || mediaState === "buffering") && (
+      {mediaState === "buffering" && (
         <div className="player-overlay" role="status" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
-          <span>
-            {mediaState === "loading" ? t("common.playerLoading") : t("common.playerBuffering")}
-          </span>
+          <span>{t("common.playerBuffering")}</span>
         </div>
       )}
 

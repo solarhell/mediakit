@@ -5,7 +5,7 @@ import "@videojs/react/audio/skin.css";
 import type { Lang } from "../i18n";
 import { PlayerI18nProvider, toPlayerLocale } from "./playerI18n";
 
-type MediaPlayerState = "loading" | "buffering" | "playing" | "error";
+type MediaPlayerState = "idle" | "buffering" | "playing" | "error";
 
 export interface AudioPreviewPlayerProps {
   src: string;
@@ -21,15 +21,15 @@ export default function AudioPreviewPlayer({
   lang
 }: AudioPreviewPlayerProps) {
   const { t } = useTranslation();
-  const [mediaState, setMediaState] = useState<MediaPlayerState>("loading");
+  const [mediaState, setMediaState] = useState<MediaPlayerState>("idle");
   const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
-    setMediaState("loading");
+    setMediaState("idle");
   }, [src]);
 
   function handleRetry() {
-    setMediaState("loading");
+    setMediaState("idle");
     setRetryNonce((n) => n + 1);
   }
 
@@ -40,26 +40,28 @@ export default function AudioPreviewPlayer({
           <AudioSkin className="vjs-audio-skin">
             <Audio
               src={src}
-              autoPlay
-              preload="auto"
-              onLoadStart={() => setMediaState("loading")}
+              autoPlay={false}
+              preload="metadata"
+              onPlay={(e) => {
+                if (e.currentTarget.readyState < 3) {
+                  setMediaState("buffering");
+                }
+              }}
               onWaiting={() => setMediaState("buffering")}
               onStalled={() => setMediaState("buffering")}
-              onLoadedData={() => setMediaState("playing")}
-              onCanPlay={() => setMediaState("playing")}
               onPlaying={() => setMediaState("playing")}
+              onCanPlay={() => setMediaState((prev) => (prev === "buffering" ? "playing" : prev))}
+              onPause={() => setMediaState((prev) => (prev === "error" ? prev : "idle"))}
               onError={() => setMediaState("error")}
             />
           </AudioSkin>
         </AudioPlayer>
       </PlayerI18nProvider>
 
-      {(mediaState === "loading" || mediaState === "buffering") && (
+      {mediaState === "buffering" && (
         <div className="audio-status" role="status">
           <span className="spinner sm" aria-hidden="true" />
-          <span>
-            {mediaState === "loading" ? t("common.playerLoading") : t("common.playerBuffering")}
-          </span>
+          <span>{t("common.playerBuffering")}</span>
         </div>
       )}
 
