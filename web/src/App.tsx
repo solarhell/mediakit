@@ -5,6 +5,7 @@ import { mediaClient } from "./client";
 import { trackEvent, trackPageView } from "./analytics";
 import { detectAdBlock, isAdblockGateEnabled } from "./adblock";
 import { AdSlot } from "./components/AdSlot";
+import { DISPLAY_PLATFORMS, PlatformIcon } from "./components/PlatformIcons";
 import { LegalView } from "./LegalPages";
 import {
   DEFAULT_LANG,
@@ -630,29 +631,26 @@ export function App({ initialPath }: AppProps) {
             </button>
           </form>
 
-          <nav className="platform-bar" aria-label={t("common.supported")}>
-            {(activePlatform || isItemView) && (
-              <a href={homeHref} className="chip chip-link" onClick={handleSpaLink(homeHref)}>
-                {t("common.allPlatforms")}
-              </a>
-            )}
-            {SEO_PLATFORMS.map((pid) => {
-              const href = buildRoutePath({ page: "platform", platform: pid }, lang);
-              const isActive = activePlatform === pid;
-              return (
-                <a
-                  key={pid}
-                  href={href}
-                  className={isActive ? "chip chip-link active" : "chip chip-link"}
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={handleSpaLink(href)}
-                >
-                  {platformLabel(t, pid)}
-                </a>
-              );
-            })}
-            <span className="chip">{platformLabel(t, "generic")}</span>
-          </nav>
+          {!result && !loadingItem && !isItemView && (
+            <section className="platform-showcase" aria-label={t("common.supported")}>
+              <div className="platform-showcase-head">
+                <span className="platform-showcase-title">{t("common.supported")}</span>
+              </div>
+              <div className="platform-grid">
+                {DISPLAY_PLATFORMS.map((item) => (
+                  <span
+                    key={item.id}
+                    className={
+                      activePlatform === item.id ? "platform-pill active" : "platform-pill"
+                    }
+                  >
+                    <PlatformIcon id={item.id} size={22} />
+                    <span className="platform-pill-name">{platformLabel(t, item.id)}</span>
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
 
           {error && <div className="error-box">{error}</div>}
 
@@ -671,7 +669,10 @@ export function App({ initialPath }: AppProps) {
                 )}
                 <div className="info">
                   <div className="badges">
-                    <span className="badge">{platformLabel(t, result.platform)}</span>
+                    <span className="badge badge-platform">
+                      <PlatformIcon id={result.platform} size={16} />
+                      <span>{platformLabel(t, result.platform)}</span>
+                    </span>
                     {formatDuration(result.durationSeconds) && (
                       <span className="badge muted">
                         {t("common.duration")} {formatDuration(result.durationSeconds)}
@@ -1077,6 +1078,36 @@ export function App({ initialPath }: AppProps) {
                 </div>
                 <p className="free-service-note">{t("common.freeService.adNotice")}</p>
               </section>
+
+              <nav className="platform-guides" aria-label={t("common.platformGuides")}>
+                <span className="platform-guides-label">{t("common.platformGuides")}</span>
+                <div className="platform-guides-list">
+                  {activePlatform && (
+                    <a
+                      href={homeHref}
+                      className="platform-guide-link"
+                      onClick={handleSpaLink(homeHref)}
+                    >
+                      {t("common.allPlatforms")}
+                    </a>
+                  )}
+                  {SEO_PLATFORMS.map((pid) => {
+                    const href = buildRoutePath({ page: "platform", platform: pid }, lang);
+                    const isActive = activePlatform === pid;
+                    return (
+                      <a
+                        key={pid}
+                        href={href}
+                        className={isActive ? "platform-guide-link active" : "platform-guide-link"}
+                        aria-current={isActive ? "page" : undefined}
+                        onClick={handleSpaLink(href)}
+                      >
+                        {platformLabel(t, pid)}
+                      </a>
+                    );
+                  })}
+                </div>
+              </nav>
             </>
           )}
         </>
