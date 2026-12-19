@@ -379,23 +379,46 @@ body {
   margin-top: 16px;
 }
 
-.player-stage {
+.player-fallback {
+  min-height: 260px;
+  border-radius: 12px;
+  background: #05070b;
+  border: 1px solid #21262d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #8b949e;
+  font-size: 0.9rem;
+}
+
+.vjs-video-shell {
   position: relative;
   border-radius: 12px;
   overflow: hidden;
   background: #000;
-  min-height: 220px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: 1px solid #21262d;
 }
 
-.video-player {
-  display: block;
+.vjs-video-skin {
   width: 100%;
-  max-height: 520px;
-  object-fit: contain;
-  background: #000;
+  min-height: 280px;
+  max-height: 540px;
+  border-radius: 12px;
+  --media-object-fit: contain;
+}
+
+.vjs-video-skin video {
+  max-height: 540px;
+}
+
+.vjs-audio-shell {
+  width: 100%;
+}
+
+.vjs-audio-skin {
+  width: 100%;
+  border-radius: 12px;
 }
 
 .player-overlay {
@@ -403,6 +426,7 @@ body {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  z-index: 20;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -419,6 +443,7 @@ body {
 .player-error {
   position: absolute;
   inset: 0;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -447,14 +472,11 @@ body {
   padding: 6px 14px;
 }
 
-.audio-player {
-  width: 100%;
-}
-
 .audio-status {
   margin-top: 8px;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 0.82rem;
   color: #8b949e;

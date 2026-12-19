@@ -13,6 +13,7 @@
     "@bufbuild/protobuf": "^2.2.5",
     "@connectrpc/connect": "^2.0.2",
     "@connectrpc/connect-web": "^2.0.2",
+    "@videojs/react": "^10.10.0",
     "i18next": "^27.2.15",
     "i18next-browser-languagedetector": "^8.3.2",
     "react": "^19.0.0",

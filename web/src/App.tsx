@@ -1,4 +1,4 @@
-import { FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, lazy, type MouseEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { mediaClient } from "./client";
@@ -38,7 +38,8 @@ import {
 
 const DEFAULT_VISIBLE_HISTORY = 8;
 
-type MediaPlayerState = "idle" | "loading" | "buffering" | "playing" | "error";
+const VideoPreviewPlayer = lazy(() => import("./components/VideoPreviewPlayer"));
+const AudioPreviewPlayer = lazy(() => import("./components/AudioPreviewPlayer"));
 
 interface AppProps {
   initialPath?: string;
@@ -111,8 +112,6 @@ export function App({ initialPath }: AppProps) {
   const [historyQuery, setHistoryQuery] = useState("");
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
-  const [mediaState, setMediaState] = useState<MediaPlayerState>("idle");
-  const [mediaRetryNonce, setMediaRetryNonce] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const loadedShortIdRef = useRef<string | null>(null);
 
@@ -145,7 +144,6 @@ export function App({ initialPath }: AppProps) {
         setResult(null);
         setError(null);
         setShowPreview(false);
-        setMediaState("idle");
       }
       if (next.lang) {
         void i18n.changeLanguage(next.lang);
@@ -178,7 +176,6 @@ export function App({ initialPath }: AppProps) {
     setLoadingItem(true);
     setError(null);
     setShowPreview(false);
-    setMediaState("idle");
 
     mediaClient
       .getMedia({ shortId: route.shortId })
@@ -250,7 +247,6 @@ export function App({ initialPath }: AppProps) {
       setResult(null);
       setError(null);
       setShowPreview(false);
-      setMediaState("idle");
     }
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -285,7 +281,6 @@ export function App({ initialPath }: AppProps) {
     setLoading(true);
     setError(null);
     setShowPreview(false);
-    setMediaState("idle");
     try {
       const resp = await mediaClient.parse({ rawInput: trimmed });
       loadedShortIdRef.current = resp.shortId || null;
@@ -362,16 +357,7 @@ export function App({ initialPath }: AppProps) {
   }
 
   function togglePreview() {
-    setShowPreview((prev) => {
-      const next = !prev;
-      setMediaState(next ? "loading" : "idle");
-      return next;
-    });
-  }
-
-  function retryPreview() {
-    setMediaState("loading");
-    setMediaRetryNonce((n) => n + 1);
+    setShowPreview((prev) => !prev);
   }
 
   function togglePin(id: string) {
@@ -632,97 +618,43 @@ export function App({ initialPath }: AppProps) {
 
               {showPreview && primaryVideo && (
                 <div className="player-wrap">
-                  <div className="player-stage">
-                    <video
-                      key={`${primaryVideo.id}-${mediaRetryNonce}`}
-                      className="video-player"
-                      controls
-                      autoPlay
-                      playsInline
-                      preload="auto"
-                      poster={result.coverUrl || undefined}
-                      src={resolvePreviewHref(primaryVideo)}
-                      onLoadStart={() => setMediaState("loading")}
-                      onWaiting={() => setMediaState("buffering")}
-                      onStalled={() => setMediaState("buffering")}
-                      onLoadedData={() => setMediaState("playing")}
-                      onCanPlay={() => setMediaState("playing")}
-                      onPlaying={() => setMediaState("playing")}
-                      onError={() => setMediaState("error")}
-                    />
-                    {(mediaState === "loading" || mediaState === "buffering") && (
-                      <div className="player-overlay" role="status" aria-live="polite">
+                  <Suspense
+                    fallback={
+                      <div className="player-fallback" role="status">
                         <span className="spinner" aria-hidden="true" />
-                        <span>
-                          {mediaState === "loading"
-                            ? t("common.playerLoading")
-                            : t("common.playerBuffering")}
-                        </span>
+                        <span>{t("common.playerLoading")}</span>
                       </div>
-                    )}
-                    {mediaState === "error" && (
-                      <div className="player-error" role="alert">
-                        <p>{t("common.playerError")}</p>
-                        <div className="player-error-actions">
-                          <button type="button" className="ghost-btn" onClick={retryPreview}>
-                            {t("common.playerRetry")}
-                          </button>
-                          <a
-                            className="ghost-btn link-btn"
-                            href={resolvePreviewHref(primaryVideo)}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {t("common.openDirect")}
-                          </a>
-                          <a
-                            className="btn-dl"
-                            href={resolveHref(primaryVideo)}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {t("common.download")}
-                          </a>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                    }
+                  >
+                    <VideoPreviewPlayer
+                      src={resolvePreviewHref(primaryVideo)}
+                      downloadHref={resolveHref(primaryVideo)}
+                      mimeType={primaryVideo.mimeType}
+                      title={result.title}
+                      poster={result.coverUrl || undefined}
+                      lang={lang}
+                    />
+                  </Suspense>
                 </div>
               )}
 
               {showPreview && !primaryVideo && primaryAudio && (
                 <div className="player-wrap">
-                  <audio
-                    key={`${primaryAudio.id}-${mediaRetryNonce}`}
-                    className="audio-player"
-                    controls
-                    autoPlay
-                    preload="auto"
-                    src={resolvePreviewHref(primaryAudio)}
-                    onLoadStart={() => setMediaState("loading")}
-                    onWaiting={() => setMediaState("buffering")}
-                    onCanPlay={() => setMediaState("playing")}
-                    onPlaying={() => setMediaState("playing")}
-                    onError={() => setMediaState("error")}
-                  />
-                  {(mediaState === "loading" || mediaState === "buffering") && (
-                    <div className="audio-status" role="status">
-                      <span className="spinner sm" aria-hidden="true" />
-                      <span>
-                        {mediaState === "loading"
-                          ? t("common.playerLoading")
-                          : t("common.playerBuffering")}
-                      </span>
-                    </div>
-                  )}
-                  {mediaState === "error" && (
-                    <div className="audio-status error" role="alert">
-                      <span>{t("common.playerError")}</span>
-                      <button type="button" className="ghost-btn" onClick={retryPreview}>
-                        {t("common.playerRetry")}
-                      </button>
-                    </div>
-                  )}
+                  <Suspense
+                    fallback={
+                      <div className="audio-status" role="status">
+                        <span className="spinner sm" aria-hidden="true" />
+                        <span>{t("common.playerLoading")}</span>
+                      </div>
+                    }
+                  >
+                    <AudioPreviewPlayer
+                      src={resolvePreviewHref(primaryAudio)}
+                      downloadHref={resolveHref(primaryAudio)}
+                      title={result.title}
+                      lang={lang}
+                    />
+                  </Suspense>
                 </div>
               )}
 
