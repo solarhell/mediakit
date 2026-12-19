@@ -2,8 +2,8 @@ import { StrictMode } from "react";
 import { renderToString } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { App } from "./App";
-import { createSsrI18n, DEFAULT_LANG } from "./i18n";
-import { getAllPrerenderPaths, parseRoute } from "./routes";
+import { createSsrI18n, DEFAULT_LANG, SUPPORTED_LANGS, type Lang } from "./i18n";
+import { getAllPrerenderPaths, LEGAL_PAGES, parseRoute, SEO_PLATFORMS } from "./routes";
 import {
   buildSeoMeta,
   generateAdsTxt,
@@ -12,9 +12,18 @@ import {
   renderSeoHeadTags
 } from "./seo";
 
-export { getAllPrerenderPaths, generateAdsTxt, generateRobotsTxt, generateSitemapXml };
+export {
+  getAllPrerenderPaths,
+  generateAdsTxt,
+  generateRobotsTxt,
+  generateSitemapXml,
+  SUPPORTED_LANGS,
+  LEGAL_PAGES,
+  SEO_PLATFORMS
+};
 
 export interface RenderedRoute {
+  lang: Lang;
   htmlLang: string;
   headTags: string;
   appHtml: string;
@@ -23,10 +32,11 @@ export interface RenderedRoute {
 export function renderRoute(
   pathname: string,
   siteUrl: string,
-  adsenseClient?: string
+  adsenseClient?: string,
+  overrideLang?: Lang
 ): RenderedRoute {
   const route = parseRoute(pathname);
-  const lang = route.lang ?? DEFAULT_LANG;
+  const lang = overrideLang ?? route.lang ?? DEFAULT_LANG;
   const i18n = createSsrI18n(lang);
 
   const appHtml = renderToString(
@@ -41,6 +51,7 @@ export function renderRoute(
   const headTags = renderSeoHeadTags(meta, adsenseClient);
 
   return {
+    lang,
     htmlLang: meta.htmlLang,
     headTags,
     appHtml

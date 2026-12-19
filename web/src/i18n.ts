@@ -1,5 +1,4 @@
 import i18next, { type i18n as I18nInstance, type TFunction } from "i18next";
-import LanguageDetector from "i18next-browser-languagedetector";
 import { initReactI18next } from "react-i18next";
 import zh from "./locales/zh.json";
 import en from "./locales/en.json";
@@ -10,6 +9,7 @@ export type Lang = (typeof SUPPORTED_LANGS)[number];
 
 export const DEFAULT_LANG: Lang = "zh";
 export const LANG_STORAGE_KEY = "mediakit_lang_v1";
+export const LANG_COOKIE_NAME = "mediakit_lang";
 
 export const resources = {
   zh: { translation: zh },
@@ -66,42 +66,75 @@ export function createSsrI18n(lang: Lang): I18nInstance {
 }
 
 /**
- * Initializes the singleton browser i18next instance.
- * Accepts an explicit initial language so hydration matches prerendered HTML cleanly.
+ * Initializes the singleton browser i18next instance with an explicit initial
+ * language matching the Edge-negotiated / SSR HTML to prevent hydration mismatch.
  */
 export function initClientI18n(initialLang: Lang): I18nInstance {
   if (!i18next.isInitialized) {
-    void i18next
-      .use(LanguageDetector)
-      .use(initReactI18next)
-      .init({
-        resources,
-        lng: initialLang,
-        fallbackLng: "en",
-        supportedLngs: [...SUPPORTED_LANGS],
-        load: "languageOnly",
-        nonExplicitSupportedLngs: true,
-        interpolation: { escapeValue: false },
-        detection: {
-          order: ["localStorage", "navigator"],
-          lookupLocalStorage: LANG_STORAGE_KEY,
-          caches: ["localStorage"]
-        }
-      });
+    void i18next.use(initReactI18next).init({
+      resources,
+      lng: initialLang,
+      fallbackLng: "en",
+      supportedLngs: [...SUPPORTED_LANGS],
+      load: "languageOnly",
+      nonExplicitSupportedLngs: true,
+      interpolation: { escapeValue: false },
+      initAsync: false
+    });
   } else if (i18next.resolvedLanguage !== initialLang) {
     void i18next.changeLanguage(initialLang);
   }
   return i18next;
 }
 
-export function detectPreferredBrowserLang(): Lang {
-  if (typeof window === "undefined") return DEFAULT_LANG;
+export function readQueryLang(): Lang | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = new URLSearchParams(window.location.search).get("lang");
+    if (!raw) return null;
+    const lower = raw.trim().toLowerCase();
+    if (lower.startsWith("zh")) return "zh";
+    if (lower.startsWith("ja")) return "ja";
+    if (lower.startsWith("en")) return "en";
+  } catch {
+    // ignore URL parse errors
+  }
+  return null;
+}
+
+export function readCookieLang(): Lang | null {
+  if (typeof document === "undefined") return null;
+  const parts = (document.cookie || "").split(";");
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    if (key !== LANG_COOKIE_NAME) continue;
+    const val = decodeURIComponent(part.slice(eq + 1).trim()).toLowerCase();
+    if (isSupportedLang(val)) return val;
+  }
+  return null;
+}
+
+export function readSavedLang(): Lang | null {
+  if (typeof window === "undefined") return null;
   try {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
     if (isSupportedLang(saved)) return saved;
   } catch {
     // ignore storage errors
   }
+  return readCookieLang();
+}
+
+export function detectPreferredBrowserLang(): Lang {
+  if (typeof window === "undefined") return DEFAULT_LANG;
+  const fromQuery = readQueryLang();
+  if (fromQuery) return fromQuery;
+
+  const saved = readSavedLang();
+  if (saved) return saved;
+
   const candidates = navigator.languages?.length ? navigator.languages : [navigator.language];
   for (const cand of candidates) {
     const lower = (cand || "").toLowerCase();
@@ -113,10 +146,20 @@ export function detectPreferredBrowserLang(): Lang {
 }
 
 export function persistLang(lang: Lang): void {
-  try {
-    localStorage.setItem(LANG_STORAGE_KEY, lang);
-  } catch {
-    // ignore storage errors
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof document !== "undefined") {
+    try {
+      const secure = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
+      document.cookie = `${LANG_COOKIE_NAME}=${lang}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+    } catch {
+      // ignore cookie errors
+    }
   }
 }
 

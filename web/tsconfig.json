@@ -13,5 +13,6 @@
     "jsx": "react-jsx",
     "strict": true
   },
-  "include": ["src"]
+  "include": ["src", "worker"],
+  "exclude": ["worker/*.test.ts"]
 }

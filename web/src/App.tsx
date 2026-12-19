@@ -10,9 +10,14 @@ import {
   DEFAULT_LANG,
   detectPreferredBrowserLang,
   formatRelativeTime,
+  isSupportedLang,
+  LANG_STORAGE_KEY,
   normalizeLang,
   persistLang,
   platformLabel,
+  readCookieLang,
+  readQueryLang,
+  readSavedLang,
   type Lang
 } from "./i18n";
 import {
@@ -121,9 +126,36 @@ export function App({ initialPath }: AppProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const loadedShortIdRef = useRef<string | null>(null);
 
-  // Sync preferred browser language on unprefixed routes (e.g. "/" or "/item/...") after hydration.
+  // Reconcile client-side language state on unprefixed routes (e.g. "/" or "/item/...").
+  // Edge Worker already serves the negotiated language via Cookie > Accept-Language, so
+  // this only migrates legacy localStorage-only clients into the Cookie or handles local dev.
   useEffect(() => {
-    if (route.lang === null) {
+    if (route.lang !== null) return;
+
+    const queryLang = readQueryLang();
+    if (queryLang) {
+      if (queryLang !== lang) {
+        void i18n.changeLanguage(queryLang);
+      }
+      return;
+    }
+
+    const saved = readSavedLang();
+    if (saved) {
+      if (readCookieLang() !== saved) {
+        persistLang(saved);
+      }
+      if (saved !== lang) {
+        void i18n.changeLanguage(saved);
+      }
+      return;
+    }
+
+    const ssrLang =
+      typeof document !== "undefined"
+        ? document.getElementById("root")?.getAttribute("data-ssr-lang")
+        : null;
+    if (!isSupportedLang(ssrLang)) {
       const preferred = detectPreferredBrowserLang();
       if (preferred !== lang) {
         void i18n.changeLanguage(preferred);
@@ -158,6 +190,8 @@ export function App({ initialPath }: AppProps) {
     const onStorage = (e: StorageEvent) => {
       if (e.key === HISTORY_STORAGE_KEY) {
         setHistory(loadHistory());
+      } else if (e.key === LANG_STORAGE_KEY && isSupportedLang(e.newValue)) {
+        void i18n.changeLanguage(e.newValue);
       }
     };
     window.addEventListener("popstate", onPop);
@@ -1035,7 +1069,15 @@ export function App({ initialPath }: AppProps) {
       )}
 
       <footer className="footer">
-        <span>© {new Date().getFullYear()} MediaKit</span>
+        <div className="footer-brand">
+          <span>© {new Date().getFullYear()} MediaKit</span>
+          <span
+            className="version-tag"
+            title={__APP_COMMIT__ ? `v${__APP_VERSION__} (${__APP_COMMIT__})` : `v${__APP_VERSION__}`}
+          >
+            v{__APP_VERSION__}
+          </span>
+        </div>
         <div className="footer-links">
           <a href={privacyHref} onClick={handleSpaLink(privacyHref)}>
             {t("common.footer.privacy")}

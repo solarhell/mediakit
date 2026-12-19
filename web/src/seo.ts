@@ -460,5 +460,5 @@ export function generateSitemapXml(rawSiteUrl: string): string {
 
 export function generateRobotsTxt(rawSiteUrl: string): string {
   const base = normalizeSiteUrl(rawSiteUrl);
-  return `User-agent: *\nAllow: /\n\nSitemap: ${base}/sitemap.xml\n`;
+  return `User-agent: *\nAllow: /\nDisallow: /_i18n/\n\nSitemap: ${base}/sitemap.xml\n`;
 }
