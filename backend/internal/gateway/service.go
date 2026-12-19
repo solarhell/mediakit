@@ -268,17 +268,20 @@ type execCandidate struct {
 	remote  *RegionalNode
 }
 
-func (s *Service) planCandidates(preferredRegion string) []execCandidate {
+func (s *Service) planCandidates(spec platform.Spec) []execCandidate {
 	candidates := make([]execCandidate, 0, len(s.cfg.Nodes)+1)
 	for i := range s.cfg.Nodes {
 		n := s.cfg.Nodes[i]
+		if isBlockedByGFWInCN(spec.ID) && isCNRegion(n.Region) {
+			continue
+		}
 		candidates = append(candidates, execCandidate{
 			name:   n.Name,
 			region: n.Region,
 			remote: &n,
 		})
 	}
-	if s.cfg.LocalNode != nil {
+	if s.cfg.LocalNode != nil && !(isBlockedByGFWInCN(spec.ID) && isCNRegion(s.cfg.LocalRegion)) {
 		localName := s.cfg.LocalNodeID
 		if localName == "" {
 			localName = "local"
@@ -291,11 +294,27 @@ func (s *Service) planCandidates(preferredRegion string) []execCandidate {
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool {
-		si := regionAffinityScore(candidates[i].region, preferredRegion, candidates[i].isLocal)
-		sj := regionAffinityScore(candidates[j].region, preferredRegion, candidates[j].isLocal)
+		si := regionAffinityScore(candidates[i].region, spec.DefaultRegion, candidates[i].isLocal)
+		sj := regionAffinityScore(candidates[j].region, spec.DefaultRegion, candidates[j].isLocal)
 		return si > sj
 	})
 	return candidates
+}
+
+func isCNRegion(region string) bool {
+	r := strings.ToLower(strings.TrimSpace(region))
+	return r == "cn" || strings.HasPrefix(r, "cn-")
+}
+
+// isBlockedByGFWInCN returns true for overseas platforms unreachable from mainland China,
+// preventing wasted fallback latency and GFW TCP resets from masking real overseas errors.
+func isBlockedByGFWInCN(platformID string) bool {
+	switch platformID {
+	case "youtube", "x", "tiktok", "instagram", "telegram", "threads":
+		return true
+	default:
+		return false
+	}
 }
 
 // regionAffinityScore ranks nodes for a platform's preferred region:
@@ -332,7 +351,7 @@ func (s *Service) parseNativeWithFallback(
 	spec platform.Spec,
 	targetURL string,
 ) (*parsers.ParsedMedia, string, error) {
-	candidates := s.planCandidates(spec.DefaultRegion)
+	candidates := s.planCandidates(spec)
 	var lastErr error
 
 	for _, c := range candidates {
@@ -510,7 +529,7 @@ func (s *Service) parseRenderedWithFallback(
 	if spec.ID != "xiaohongshu" && spec.ID != "douyin" && spec.ID != "kuaishou" {
 		return nil, "", parsers.ErrNoNativeParser
 	}
-	candidates := s.planCandidates(spec.DefaultRegion)
+	candidates := s.planCandidates(spec)
 	ksChecker, hasKSChecker := s.cfg.HealthChecker.(kitesurfCapabilityChecker)
 	for _, c := range candidates {
 		if c.isLocal {
@@ -561,7 +580,7 @@ func (s *Service) extractWithFallback(
 	targetURL string,
 	preferredQuality string,
 ) (*mediakitv1.ExtractDlpResponse, string, error) {
-	candidates := s.planCandidates(spec.DefaultRegion)
+	candidates := s.planCandidates(spec)
 	var lastErr error
 
 	for _, c := range candidates {

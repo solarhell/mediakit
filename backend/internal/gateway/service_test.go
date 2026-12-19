@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
+	"github.com/solarhell/mediakit/backend/internal/platform"
 )
 
 type stubHealth map[string]bool
@@ -60,8 +61,8 @@ func TestPlanCandidatesRegionAffinity(t *testing.T) {
 		},
 	})
 
-	// 1. Overseas platform: local overseas node wins over remote overseas, CN nodes last.
-	overseas := svc.planCandidates("overseas")
+	// 1. Generic overseas platform: local overseas node wins over remote overseas, CN nodes last.
+	overseas := svc.planCandidates(platform.Spec{ID: "generic", DefaultRegion: "overseas"})
 	gotOverseas := []string{overseas[0].name, overseas[1].name, overseas[2].name, overseas[3].name}
 	wantOverseas := []string{"wolo-jakarta", "hk-proxy", "cn-shanghai", "cn-lab"}
 	for i := range wantOverseas {
@@ -70,8 +71,14 @@ func TestPlanCandidatesRegionAffinity(t *testing.T) {
 		}
 	}
 
+	// 1b. GFW-blocked overseas platform: never dispatch to cn-* nodes.
+	yt := svc.planCandidates(platform.Spec{ID: "youtube", DefaultRegion: "overseas"})
+	if len(yt) != 2 || yt[0].name != "wolo-jakarta" || yt[1].name != "hk-proxy" {
+		t.Fatalf("youtube should exclude cn-* nodes, got %+v", yt)
+	}
+
 	// 2. CN residential platform: exact cn-residential -> cn-cloud same geo family -> overseas fallback.
-	cn := svc.planCandidates("cn-residential")
+	cn := svc.planCandidates(platform.Spec{ID: "bilibili", DefaultRegion: "cn-residential"})
 	gotCN := []string{cn[0].name, cn[1].name, cn[2].name, cn[3].name}
 	wantCN := []string{"cn-lab", "cn-shanghai", "wolo-jakarta", "hk-proxy"}
 	for i := range wantCN {
