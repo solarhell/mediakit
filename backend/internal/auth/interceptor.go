@@ -3,30 +3,33 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"errors"
 	"strings"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 )
 
-// NewBearerInterceptor enforces an Authorization: Bearer <token> header on unary RPCs
+// NewBearerInterceptor enforces an Authorization: Bearer <token> header on RPCs
 // when secret is non-empty.
-func NewBearerInterceptor(secret string) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+func NewBearerInterceptor(secret string) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			if secret == "" {
-				return next(ctx, req)
+				return next(ctx, spec, stream)
 			}
-			authz := strings.TrimSpace(req.Header().Get("Authorization"))
+			callInfo, ok := connect.CallInfoForServerContext(ctx)
+			var authz string
+			if ok {
+				authz = strings.TrimSpace(callInfo.RequestHeader().Get("Authorization"))
+			}
 			const prefix = "Bearer "
 			if !strings.HasPrefix(authz, prefix) {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing bearer token"))
+				return connect.NewError(connect.CodeUnauthenticated, "missing bearer token")
 			}
 			provided := strings.TrimSpace(strings.TrimPrefix(authz, prefix))
 			if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
-				return nil, connect.NewError(connect.CodePermissionDenied, errors.New("invalid bearer token"))
+				return connect.NewError(connect.CodePermissionDenied, "invalid bearer token")
 			}
-			return next(ctx, req)
+			return next(ctx, spec, stream)
 		}
 	}
 }

@@ -5,43 +5,68 @@
 package mediakitv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// MediaServiceName is the fully-qualified name of the MediaService service.
 	MediaServiceName = "mediakit.v1.MediaService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// MediaServiceParseProcedure is the fully-qualified name of the MediaService's Parse RPC.
+	// MediaServiceParseProcedure is the procedure name of the MediaService's Parse RPC.
 	MediaServiceParseProcedure = "/mediakit.v1.MediaService/Parse"
-	// MediaServiceListPlatformsProcedure is the fully-qualified name of the MediaService's
-	// ListPlatforms RPC.
+	// MediaServiceListPlatformsProcedure is the procedure name of the MediaService's ListPlatforms RPC.
 	MediaServiceListPlatformsProcedure = "/mediakit.v1.MediaService/ListPlatforms"
-	// MediaServiceGetStatsProcedure is the fully-qualified name of the MediaService's GetStats RPC.
+	// MediaServiceGetStatsProcedure is the procedure name of the MediaService's GetStats RPC.
 	MediaServiceGetStatsProcedure = "/mediakit.v1.MediaService/GetStats"
-	// MediaServiceGetMediaProcedure is the fully-qualified name of the MediaService's GetMedia RPC.
+	// MediaServiceGetMediaProcedure is the procedure name of the MediaService's GetMedia RPC.
 	MediaServiceGetMediaProcedure = "/mediakit.v1.MediaService/GetMedia"
+)
+
+var (
+	mediaServiceParseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_mediakit_v1_media_proto.Services().ByName("MediaService").Methods().ByName("Parse"),
+			Procedure:        MediaServiceParseProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	mediaServiceListPlatformsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_mediakit_v1_media_proto.Services().ByName("MediaService").Methods().ByName("ListPlatforms"),
+			Procedure:        MediaServiceListPlatformsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	mediaServiceGetStatsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_mediakit_v1_media_proto.Services().ByName("MediaService").Methods().ByName("GetStats"),
+			Procedure:        MediaServiceGetStatsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	mediaServiceGetMediaSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_mediakit_v1_media_proto.Services().ByName("MediaService").Methods().ByName("GetMedia"),
+			Procedure:        MediaServiceGetMediaProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // MediaServiceClient is a client for the mediakit.v1.MediaService service.
@@ -49,84 +74,20 @@ type MediaServiceClient interface {
 	// Parse extracts media metadata and signed download/playback links.
 	// Marked NO_SIDE_EFFECTS so Connect-Web issues HTTP GET requests that
 	// Cloudflare Free CDN can cache at the edge.
-	Parse(context.Context, *connect.Request[v1.ParseRequest]) (*connect.Response[v1.ParseResponse], error)
+	Parse(context.Context, *v1.ParseRequest) (*v1.ParseResponse, error)
 	// ListPlatforms returns the platforms enabled on this deployment.
-	ListPlatforms(context.Context, *connect.Request[v1.ListPlatformsRequest]) (*connect.Response[v1.ListPlatformsResponse], error)
+	ListPlatforms(context.Context, *v1.ListPlatformsRequest) (*v1.ListPlatformsResponse, error)
 	// GetStats returns public parse counts (total, today, unique items) for the homepage badge.
-	GetStats(context.Context, *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error)
+	GetStats(context.Context, *v1.GetStatsRequest) (*v1.GetStatsResponse, error)
 	// GetMedia resolves a previously parsed media item by its permanent short_id.
 	// Serves from gateway cache when warm, or transparently refreshes upstream links when expired.
-	GetMedia(context.Context, *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error)
+	GetMedia(context.Context, *v1.GetMediaRequest) (*v1.ParseResponse, error)
 }
 
-// NewMediaServiceClient constructs a client for the mediakit.v1.MediaService service. By default,
-// it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and
-// sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC()
-// or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewMediaServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) MediaServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	mediaServiceMethods := v1.File_mediakit_v1_media_proto.Services().ByName("MediaService").Methods()
-	return &mediaServiceClient{
-		parse: connect.NewClient[v1.ParseRequest, v1.ParseResponse](
-			httpClient,
-			baseURL+MediaServiceParseProcedure,
-			connect.WithSchema(mediaServiceMethods.ByName("Parse")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		listPlatforms: connect.NewClient[v1.ListPlatformsRequest, v1.ListPlatformsResponse](
-			httpClient,
-			baseURL+MediaServiceListPlatformsProcedure,
-			connect.WithSchema(mediaServiceMethods.ByName("ListPlatforms")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		getStats: connect.NewClient[v1.GetStatsRequest, v1.GetStatsResponse](
-			httpClient,
-			baseURL+MediaServiceGetStatsProcedure,
-			connect.WithSchema(mediaServiceMethods.ByName("GetStats")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		getMedia: connect.NewClient[v1.GetMediaRequest, v1.ParseResponse](
-			httpClient,
-			baseURL+MediaServiceGetMediaProcedure,
-			connect.WithSchema(mediaServiceMethods.ByName("GetMedia")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// mediaServiceClient implements MediaServiceClient.
-type mediaServiceClient struct {
-	parse         *connect.Client[v1.ParseRequest, v1.ParseResponse]
-	listPlatforms *connect.Client[v1.ListPlatformsRequest, v1.ListPlatformsResponse]
-	getStats      *connect.Client[v1.GetStatsRequest, v1.GetStatsResponse]
-	getMedia      *connect.Client[v1.GetMediaRequest, v1.ParseResponse]
-}
-
-// Parse calls mediakit.v1.MediaService.Parse.
-func (c *mediaServiceClient) Parse(ctx context.Context, req *connect.Request[v1.ParseRequest]) (*connect.Response[v1.ParseResponse], error) {
-	return c.parse.CallUnary(ctx, req)
-}
-
-// ListPlatforms calls mediakit.v1.MediaService.ListPlatforms.
-func (c *mediaServiceClient) ListPlatforms(ctx context.Context, req *connect.Request[v1.ListPlatformsRequest]) (*connect.Response[v1.ListPlatformsResponse], error) {
-	return c.listPlatforms.CallUnary(ctx, req)
-}
-
-// GetStats calls mediakit.v1.MediaService.GetStats.
-func (c *mediaServiceClient) GetStats(ctx context.Context, req *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error) {
-	return c.getStats.CallUnary(ctx, req)
-}
-
-// GetMedia calls mediakit.v1.MediaService.GetMedia.
-func (c *mediaServiceClient) GetMedia(ctx context.Context, req *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error) {
-	return c.getMedia.CallUnary(ctx, req)
+// NewMediaServiceClient constructs a client for the mediakit.v1.MediaService service. Multiple
+// service clients may share a single connect.Client.
+func NewMediaServiceClient(client *connect.Client) MediaServiceClient {
+	return &mediaServiceClient{client: client}
 }
 
 // MediaServiceHandler is an implementation of the mediakit.v1.MediaService service.
@@ -134,82 +95,129 @@ type MediaServiceHandler interface {
 	// Parse extracts media metadata and signed download/playback links.
 	// Marked NO_SIDE_EFFECTS so Connect-Web issues HTTP GET requests that
 	// Cloudflare Free CDN can cache at the edge.
-	Parse(context.Context, *connect.Request[v1.ParseRequest]) (*connect.Response[v1.ParseResponse], error)
+	Parse(context.Context, *v1.ParseRequest) (*v1.ParseResponse, error)
 	// ListPlatforms returns the platforms enabled on this deployment.
-	ListPlatforms(context.Context, *connect.Request[v1.ListPlatformsRequest]) (*connect.Response[v1.ListPlatformsResponse], error)
+	ListPlatforms(context.Context, *v1.ListPlatformsRequest) (*v1.ListPlatformsResponse, error)
 	// GetStats returns public parse counts (total, today, unique items) for the homepage badge.
-	GetStats(context.Context, *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error)
+	GetStats(context.Context, *v1.GetStatsRequest) (*v1.GetStatsResponse, error)
 	// GetMedia resolves a previously parsed media item by its permanent short_id.
 	// Serves from gateway cache when warm, or transparently refreshes upstream links when expired.
-	GetMedia(context.Context, *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error)
+	GetMedia(context.Context, *v1.GetMediaRequest) (*v1.ParseResponse, error)
 }
 
-// NewMediaServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewMediaServiceHandler(svc MediaServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	mediaServiceMethods := v1.File_mediakit_v1_media_proto.Services().ByName("MediaService").Methods()
-	mediaServiceParseHandler := connect.NewUnaryHandler(
-		MediaServiceParseProcedure,
-		svc.Parse,
-		connect.WithSchema(mediaServiceMethods.ByName("Parse")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
+// RegisterMediaServiceHandler registers svc as the mediakit.v1.MediaService implementation on
+// server.
+func RegisterMediaServiceHandler(server *connect.Server, svc MediaServiceHandler) {
+	adapter := mediaServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: mediaServiceParseSpec(), Handler: adapter.parse},
+		connect.Method{Spec: mediaServiceListPlatformsSpec(), Handler: adapter.listPlatforms},
+		connect.Method{Spec: mediaServiceGetStatsSpec(), Handler: adapter.getStats},
+		connect.Method{Spec: mediaServiceGetMediaSpec(), Handler: adapter.getMedia},
 	)
-	mediaServiceListPlatformsHandler := connect.NewUnaryHandler(
-		MediaServiceListPlatformsProcedure,
-		svc.ListPlatforms,
-		connect.WithSchema(mediaServiceMethods.ByName("ListPlatforms")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	mediaServiceGetStatsHandler := connect.NewUnaryHandler(
-		MediaServiceGetStatsProcedure,
-		svc.GetStats,
-		connect.WithSchema(mediaServiceMethods.ByName("GetStats")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	mediaServiceGetMediaHandler := connect.NewUnaryHandler(
-		MediaServiceGetMediaProcedure,
-		svc.GetMedia,
-		connect.WithSchema(mediaServiceMethods.ByName("GetMedia")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/mediakit.v1.MediaService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case MediaServiceParseProcedure:
-			mediaServiceParseHandler.ServeHTTP(w, r)
-		case MediaServiceListPlatformsProcedure:
-			mediaServiceListPlatformsHandler.ServeHTTP(w, r)
-		case MediaServiceGetStatsProcedure:
-			mediaServiceGetStatsHandler.ServeHTTP(w, r)
-		case MediaServiceGetMediaProcedure:
-			mediaServiceGetMediaHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedMediaServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedMediaServiceHandler struct{}
 
-func (UnimplementedMediaServiceHandler) Parse(context.Context, *connect.Request[v1.ParseRequest]) (*connect.Response[v1.ParseResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.MediaService.Parse is not implemented"))
+func (UnimplementedMediaServiceHandler) Parse(context.Context, *v1.ParseRequest) (*v1.ParseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.MediaService.Parse is not implemented")
 }
 
-func (UnimplementedMediaServiceHandler) ListPlatforms(context.Context, *connect.Request[v1.ListPlatformsRequest]) (*connect.Response[v1.ListPlatformsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.MediaService.ListPlatforms is not implemented"))
+func (UnimplementedMediaServiceHandler) ListPlatforms(context.Context, *v1.ListPlatformsRequest) (*v1.ListPlatformsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.MediaService.ListPlatforms is not implemented")
 }
 
-func (UnimplementedMediaServiceHandler) GetStats(context.Context, *connect.Request[v1.GetStatsRequest]) (*connect.Response[v1.GetStatsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.MediaService.GetStats is not implemented"))
+func (UnimplementedMediaServiceHandler) GetStats(context.Context, *v1.GetStatsRequest) (*v1.GetStatsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.MediaService.GetStats is not implemented")
 }
 
-func (UnimplementedMediaServiceHandler) GetMedia(context.Context, *connect.Request[v1.GetMediaRequest]) (*connect.Response[v1.ParseResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.MediaService.GetMedia is not implemented"))
+func (UnimplementedMediaServiceHandler) GetMedia(context.Context, *v1.GetMediaRequest) (*v1.ParseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.MediaService.GetMedia is not implemented")
+}
+
+type mediaServiceClient struct {
+	client *connect.Client
+}
+
+func (c *mediaServiceClient) Parse(ctx context.Context, req *v1.ParseRequest) (*v1.ParseResponse, error) {
+	var res v1.ParseResponse
+	if err := c.client.CallUnary(ctx, mediaServiceParseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mediaServiceClient) ListPlatforms(ctx context.Context, req *v1.ListPlatformsRequest) (*v1.ListPlatformsResponse, error) {
+	var res v1.ListPlatformsResponse
+	if err := c.client.CallUnary(ctx, mediaServiceListPlatformsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mediaServiceClient) GetStats(ctx context.Context, req *v1.GetStatsRequest) (*v1.GetStatsResponse, error) {
+	var res v1.GetStatsResponse
+	if err := c.client.CallUnary(ctx, mediaServiceGetStatsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mediaServiceClient) GetMedia(ctx context.Context, req *v1.GetMediaRequest) (*v1.ParseResponse, error) {
+	var res v1.ParseResponse
+	if err := c.client.CallUnary(ctx, mediaServiceGetMediaSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type mediaServiceHandler struct{ svc MediaServiceHandler }
+
+func (h mediaServiceHandler) parse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ParseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Parse(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mediaServiceHandler) listPlatforms(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListPlatformsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListPlatforms(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mediaServiceHandler) getStats(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetStatsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetStats(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mediaServiceHandler) getMedia(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetMediaRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetMedia(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

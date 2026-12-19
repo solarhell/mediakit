@@ -17,6 +17,16 @@
         "/^@connectrpc\\//",
         "/^@bufbuild\\//"
       ]
+    },
+    {
+      "description": "Keep getrandom on 0.2.x for aes-gcm 0.10 / rand_core 0.6 wasm32 js feature compatibility",
+      "matchFileNames": [
+        "proxy-worker/**"
+      ],
+      "matchPackageNames": [
+        "getrandom"
+      ],
+      "allowedVersions": "<0.3"
     }
   ]
 }

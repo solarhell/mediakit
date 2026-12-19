@@ -22,5 +22,6 @@
 /web/node_modules/
 /web/dist/
 /web/dist-ssr/
+/web/.cloudflare/
 /web/.wrangler/
 *.tsbuildinfo

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
 	"github.com/solarhell/mediakit/backend/internal/platform"
@@ -27,14 +27,14 @@ type dummyLocalNode struct {
 
 func (dummyLocalNode) ExtractDlp(
 	_ context.Context,
-	_ *connect.Request[mediakitv1.ExtractDlpRequest],
-) (*connect.Response[mediakitv1.ExtractDlpResponse], error) {
-	return connect.NewResponse(&mediakitv1.ExtractDlpResponse{
+	_ *mediakitv1.ExtractDlpRequest,
+) (*mediakitv1.ExtractDlpResponse, error) {
+	return &mediakitv1.ExtractDlpResponse{
 		Title: "from-local-overseas",
 		Formats: []*mediakitv1.DlpFormat{
 			{FormatId: "1", Url: "https://cdn.example.com/v.mp4", Ext: "mp4", HasVideo: true, HasAudio: true},
 		},
-	}), nil
+	}, nil
 }
 
 type failRemoteClient struct {
@@ -44,10 +44,10 @@ type failRemoteClient struct {
 
 func (f *failRemoteClient) ExtractDlp(
 	_ context.Context,
-	_ *connect.Request[mediakitv1.ExtractDlpRequest],
-) (*connect.Response[mediakitv1.ExtractDlpResponse], error) {
+	_ *mediakitv1.ExtractDlpRequest,
+) (*mediakitv1.ExtractDlpResponse, error) {
 	f.called++
-	return nil, connect.NewError(connect.CodeUnavailable, nil)
+	return nil, connect.NewError(connect.CodeUnavailable, "unavailable")
 }
 
 func TestPlanCandidatesRegionAffinity(t *testing.T) {
@@ -102,17 +102,17 @@ func TestLabCompleteOutageGracefulFallback(t *testing.T) {
 	})
 
 	// Even when lab is marked unhealthy, gateway skips cn-lab (0 calls) and falls back cleanly to local node.
-	resp, err := svc.Parse(context.Background(), connect.NewRequest(&mediakitv1.ParseRequest{
+	resp, err := svc.Parse(context.Background(), &mediakitv1.ParseRequest{
 		RawInput: "https://example.com/some-video",
-	}))
+	})
 	if err != nil {
 		t.Fatalf("expected graceful fallback when lab is down, got error: %v", err)
 	}
 	if labClient.called != 0 {
 		t.Fatalf("expected unhealthy cn-lab to be skipped immediately, got %d calls", labClient.called)
 	}
-	if resp.Msg.GetResolvedBy() != "yt_dlp:wolo-jakarta" {
-		t.Fatalf("expected fallback to wolo-jakarta, got %s", resp.Msg.GetResolvedBy())
+	if resp.GetResolvedBy() != "yt_dlp:wolo-jakarta" {
+		t.Fatalf("expected fallback to wolo-jakarta, got %s", resp.GetResolvedBy())
 	}
 }
 
@@ -130,33 +130,33 @@ func TestParseAndGetMediaRoundTrip(t *testing.T) {
 		Store:       st,
 	})
 
-	parsed, err := svc.Parse(context.Background(), connect.NewRequest(&mediakitv1.ParseRequest{
+	parsed, err := svc.Parse(context.Background(), &mediakitv1.ParseRequest{
 		RawInput: "https://example.com/clip/42",
-	}))
+	})
 	if err != nil {
 		t.Fatalf("Parse failed: %v", err)
 	}
-	shortID := parsed.Msg.GetShortId()
+	shortID := parsed.GetShortId()
 	if len(shortID) != 10 {
 		t.Fatalf("expected 10-char short_id, got %q", shortID)
 	}
 
-	loaded, err := svc.GetMedia(context.Background(), connect.NewRequest(&mediakitv1.GetMediaRequest{
+	loaded, err := svc.GetMedia(context.Background(), &mediakitv1.GetMediaRequest{
 		ShortId: shortID,
-	}))
+	})
 	if err != nil {
 		t.Fatalf("GetMedia failed: %v", err)
 	}
-	if loaded.Msg.GetShortId() != shortID || loaded.Msg.GetTitle() != "from-local-overseas" {
-		t.Fatalf("unexpected GetMedia response: %+v", loaded.Msg)
+	if loaded.GetShortId() != shortID || loaded.GetTitle() != "from-local-overseas" {
+		t.Fatalf("unexpected GetMedia response: %+v", loaded)
 	}
-	if loaded.Header().Get("X-Mediakit-Cache") != "HIT" {
-		t.Fatalf("expected GetMedia to hit gateway cache, got %q", loaded.Header().Get("X-Mediakit-Cache"))
+	if svc.CacheStats().Hits < 1 {
+		t.Fatalf("expected GetMedia to hit gateway cache, got stats %+v", svc.CacheStats())
 	}
 
-	if _, err := svc.GetMedia(context.Background(), connect.NewRequest(&mediakitv1.GetMediaRequest{
+	if _, err := svc.GetMedia(context.Background(), &mediakitv1.GetMediaRequest{
 		ShortId: "doesnotexist",
-	})); connect.CodeOf(err) != connect.CodeNotFound {
+	}); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("expected NotFound for unknown short_id, got %v", err)
 	}
 }

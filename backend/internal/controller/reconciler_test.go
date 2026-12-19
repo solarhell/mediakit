@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
 )
@@ -18,13 +17,9 @@ type stubNodeClient struct {
 
 func (s stubNodeClient) Health(
 	_ context.Context,
-	_ *connect.Request[mediakitv1.HealthRequest],
-) (*connect.Response[mediakitv1.HealthResponse], error) {
-	msg, err := s.healthFn()
-	if err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(msg), nil
+	_ *mediakitv1.HealthRequest,
+) (*mediakitv1.HealthResponse, error) {
+	return s.healthFn()
 }
 
 func TestReconcilerProbesHealthyAndUnhealthyNodes(t *testing.T) {

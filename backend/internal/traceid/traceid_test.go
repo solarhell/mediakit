@@ -2,12 +2,13 @@ package traceid
 
 import (
 	"context"
-	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 )
 
 func TestExtractOrCreatePreservesValidHeaders(t *testing.T) {
@@ -62,26 +63,34 @@ func TestInjectOutboundPropagatesTraceparent(t *testing.T) {
 }
 
 func TestServerInterceptorAttachesHeadersOnError(t *testing.T) {
-	interceptor := NewServerInterceptor(nil, "test-node", "overseas")
-	req := connect.NewRequest(&struct{}{})
-	req.Header().Set(HeaderRequestID, "req-err-999999")
+	srv := connect.NewServer(NewServerInterceptor(nil, "test-node", "overseas"))
+	srv.Register(connect.Method{
+		Spec: connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Procedure:  "/test.v1.TestService/Fail",
+		},
+		Handler: func(ctx context.Context, _ connect.Spec, _ connect.ServerStream) error {
+			info := FromContext(ctx)
+			if info.RequestID != "req-err-999999" || len(info.TraceID) != 32 {
+				t.Fatalf("context missing trace info: %+v", info)
+			}
+			return connect.NewError(connect.CodeUnavailable, "upstream down")
+		},
+	})
 
-	_, err := interceptor(func(ctx context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
-		info := FromContext(ctx)
-		if info.RequestID != "req-err-999999" || len(info.TraceID) != 32 {
-			t.Fatalf("context missing trace info: %+v", info)
-		}
-		return nil, connect.NewError(connect.CodeUnavailable, errors.New("upstream down"))
-	})(context.Background(), req)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, srv)
 
-	var cerr *connect.Error
-	if !errors.As(err, &cerr) {
-		t.Fatalf("expected connect.Error, got %v", err)
+	req := httptest.NewRequest(http.MethodPost, "/test.v1.TestService/Fail", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderRequestID, "req-err-999999")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Header().Get(HeaderRequestID) != "req-err-999999" {
+		t.Fatalf("missing X-Request-ID on error response: %v", rec.Header())
 	}
-	if cerr.Meta().Get(HeaderRequestID) != "req-err-999999" {
-		t.Fatalf("missing X-Request-ID on error meta: %v", cerr.Meta())
-	}
-	if len(cerr.Meta().Get(HeaderTraceID)) != 32 {
-		t.Fatalf("missing X-Trace-ID on error meta: %v", cerr.Meta())
+	if len(rec.Header().Get(HeaderTraceID)) != 32 {
+		t.Fatalf("missing X-Trace-ID on error response: %v", rec.Header())
 	}
 }

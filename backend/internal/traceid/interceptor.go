@@ -6,32 +6,37 @@ import (
 	"log/slog"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 )
 
 // NewServerInterceptor installs the outermost ConnectRPC tracing & request-ID interceptor.
 // Register it before auth interceptors so rejected/unauthenticated requests also receive
 // X-Request-ID and X-Trace-ID headers and structured access logs.
-func NewServerInterceptor(logger *slog.Logger, nodeID, region string) connect.UnaryInterceptorFunc {
+func NewServerInterceptor(logger *slog.Logger, nodeID, region string) connect.ServerInterceptor {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			started := time.Now()
-			info := ExtractOrCreate(req.Header())
+			callInfo, hasCallInfo := connect.CallInfoForServerContext(ctx)
+			var reqHeader HeaderGetter
+			if hasCallInfo {
+				reqHeader = callInfo.RequestHeader()
+			}
+			info := ExtractOrCreate(reqHeader)
 			ctx = WithContext(ctx, info)
 
-			resp, err := next(ctx, req)
-			durationMs := time.Since(started).Milliseconds()
-
-			if err == nil && resp != nil {
-				resp.Header().Set(HeaderRequestID, info.RequestID)
-				resp.Header().Set(HeaderTraceID, info.TraceID)
+			if hasCallInfo {
+				callInfo.ResponseHeader().Set(HeaderRequestID, info.RequestID)
+				callInfo.ResponseHeader().Set(HeaderTraceID, info.TraceID)
 			}
 
+			err := next(ctx, spec, stream)
+			durationMs := time.Since(started).Milliseconds()
+
 			log := Logger(ctx, logger).With(
-				"procedure", req.Spec().Procedure,
+				"procedure", spec.Procedure,
 				"duration_ms", durationMs,
 				"node_id", nodeID,
 				"region", region,
@@ -40,35 +45,35 @@ func NewServerInterceptor(logger *slog.Logger, nodeID, region string) connect.Un
 			if err != nil {
 				var cerr *connect.Error
 				if errors.As(err, &cerr) && cerr != nil {
-					cerr.Meta().Set(HeaderRequestID, info.RequestID)
-					cerr.Meta().Set(HeaderTraceID, info.TraceID)
 					code := cerr.Code()
 					if code == connect.CodeInternal || code == connect.CodeUnknown || code == connect.CodeUnavailable {
 						log.Warn("rpc failed", "code", code.String(), "error", cerr.Message())
 					} else {
 						log.Info("rpc rejected", "code", code.String(), "error", cerr.Message())
 					}
-					return nil, err
+					return err
 				}
-				wrapped := connect.NewError(connect.CodeInternal, err)
-				wrapped.Meta().Set(HeaderRequestID, info.RequestID)
-				wrapped.Meta().Set(HeaderTraceID, info.TraceID)
+				wrapped := connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
 				log.Error("rpc failed", "code", connect.CodeInternal.String(), "error", err.Error())
-				return nil, wrapped
+				return wrapped
 			}
 
 			log.Info("rpc completed", "code", "ok")
-			return resp, nil
+			return nil
 		}
 	}
 }
 
 // NewClientInterceptor propagates X-Request-ID and W3C traceparent from context to remote nodes.
-func NewClientInterceptor() connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			InjectOutbound(ctx, req.Header())
-			return next(ctx, req)
+func NewClientInterceptor() connect.ClientInterceptor {
+	return func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			callInfo, ok := connect.CallInfoForClientContext(ctx)
+			if !ok {
+				ctx, callInfo = connect.NewClientContext(ctx)
+			}
+			InjectOutbound(ctx, callInfo.RequestHeader())
+			return next(ctx, spec)
 		}
 	}
 }

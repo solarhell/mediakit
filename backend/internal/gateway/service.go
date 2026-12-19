@@ -3,13 +3,12 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
 	"github.com/solarhell/mediakit/backend/internal/breaker"
@@ -103,15 +102,15 @@ func cacheTTLForPlatform(platformID string) time.Duration {
 
 func (s *Service) Parse(
 	ctx context.Context,
-	req *connect.Request[mediakitv1.ParseRequest],
-) (*connect.Response[mediakitv1.ParseResponse], error) {
+	req *mediakitv1.ParseRequest,
+) (*mediakitv1.ParseResponse, error) {
 	started := time.Now()
-	extractedURL, ok := platform.ExtractURL(req.Msg.GetRawInput())
+	extractedURL, ok := platform.ExtractURL(req.GetRawInput())
 	if !ok {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no valid http(s) url found in input"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, "no valid http(s) url found in input")
 	}
 
-	resp, rawCover, resolvedBy, hit, err := s.resolveAndBuild(ctx, extractedURL, req.Msg.GetPreferredQuality())
+	msg, rawCover, resolvedBy, hit, err := s.resolveAndBuild(ctx, extractedURL, req.GetPreferredQuality())
 	tInfo := traceid.FromContext(ctx)
 	if err != nil {
 		spec := platform.Detect(extractedURL)
@@ -133,7 +132,6 @@ func (s *Service) Parse(
 		return nil, err
 	}
 
-	msg := resp.Msg
 	shortID := store.ShortIDForURL(msg.GetNormalizedUrl())
 	msg.ShortId = shortID
 
@@ -168,25 +166,25 @@ func (s *Service) Parse(
 		"latency_ms", time.Since(started).Milliseconds(),
 	)
 
-	return resp, nil
+	return msg, nil
 }
 
 func (s *Service) GetMedia(
 	ctx context.Context,
-	req *connect.Request[mediakitv1.GetMediaRequest],
-) (*connect.Response[mediakitv1.ParseResponse], error) {
+	req *mediakitv1.GetMediaRequest,
+) (*mediakitv1.ParseResponse, error) {
 	started := time.Now()
-	shortID := strings.ToLower(strings.TrimSpace(req.Msg.GetShortId()))
+	shortID := strings.ToLower(strings.TrimSpace(req.GetShortId()))
 	if shortID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("short_id is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, "short_id is required")
 	}
 
 	rec, found, err := s.cfg.Store.GetByShortID(ctx, shortID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
 	}
 	if !found || rec == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("media item not found"))
+		return nil, connect.NewError(connect.CodeNotFound, "media item not found")
 	}
 
 	sourceURL := strings.TrimSpace(rec.RawURL)
@@ -194,27 +192,27 @@ func (s *Service) GetMedia(
 		sourceURL = rec.NormalizedURL
 	}
 
-	resp, _, resolvedBy, hit, err := s.resolveAndBuild(ctx, sourceURL, req.Msg.GetPreferredQuality())
+	msg, _, resolvedBy, hit, err := s.resolveAndBuild(ctx, sourceURL, req.GetPreferredQuality())
 	if err != nil {
 		return nil, err
 	}
-	resp.Msg.ShortId = shortID
+	msg.ShortId = shortID
 
 	traceid.Logger(ctx, s.logger).Info("get_media resolved",
-		"platform", resp.Msg.GetPlatform(),
+		"platform", msg.GetPlatform(),
 		"short_id", shortID,
 		"resolved_by", resolvedBy,
 		"cache_hit", hit,
 		"latency_ms", time.Since(started).Milliseconds(),
 	)
-	return resp, nil
+	return msg, nil
 }
 
 func (s *Service) resolveAndBuild(
 	ctx context.Context,
 	extractedURL string,
 	preferredQuality string,
-) (*connect.Response[mediakitv1.ParseResponse], string, string, bool, error) {
+) (*mediakitv1.ParseResponse, string, string, bool, error) {
 	spec := platform.Detect(extractedURL)
 	cacheKey := spec.ID + "|" + extractedURL + "|" + preferredQuality
 
@@ -225,7 +223,7 @@ func (s *Service) resolveAndBuild(
 		if nativeMedia, resolvedBy, nativeErr := s.parseNativeWithFallback(fnCtx, spec, extractedURL); nativeErr == nil {
 			return cachedResult{native: nativeMedia, resolvedBy: resolvedBy}, ttl, nil
 		} else if errors.Is(nativeErr, parsers.ErrNotFound) {
-			return cachedResult{}, 0, connect.NewError(connect.CodeNotFound, nativeErr)
+			return cachedResult{}, 0, connect.NewError(connect.CodeNotFound, nativeErr.Error()).WithCause(nativeErr)
 		} else if !errors.Is(nativeErr, parsers.ErrNoNativeParser) {
 			traceid.Logger(fnCtx, s.logger).Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", nativeErr)
 
@@ -247,24 +245,26 @@ func (s *Service) resolveAndBuild(
 	}
 
 	// Mint fresh AES-256-GCM proxy tokens on every response (even on cache hit).
-	var resp *connect.Response[mediakitv1.ParseResponse]
+	var msg *mediakitv1.ParseResponse
 	var rawCover string
 	if res.native != nil {
-		resp = s.buildNativeResponse(ctx, res.native, res.resolvedBy)
+		msg = s.buildNativeResponse(ctx, res.native, res.resolvedBy)
 		rawCover = res.native.CoverURL
 	} else {
-		resp = s.buildDlpResponse(ctx, spec, extractedURL, res.dlp, res.resolvedBy)
+		msg = s.buildDlpResponse(ctx, spec, extractedURL, res.dlp, res.resolvedBy)
 		rawCover = res.dlp.GetThumbnailUrl()
 	}
 
-	if hit {
-		resp.Header().Set("X-Mediakit-Cache", "HIT")
-	} else {
-		resp.Header().Set("X-Mediakit-Cache", "MISS")
+	if callInfo, ok := connect.CallInfoForServerContext(ctx); ok {
+		if hit {
+			callInfo.ResponseHeader().Set("X-Mediakit-Cache", "HIT")
+		} else {
+			callInfo.ResponseHeader().Set("X-Mediakit-Cache", "MISS")
+		}
+		// Gateway owns parse caching so signed proxy tokens are always minted fresh.
+		callInfo.ResponseHeader().Set("Cache-Control", "private, no-store")
 	}
-	// Gateway owns parse caching so signed proxy tokens are always minted fresh.
-	resp.Header().Set("Cache-Control", "private, no-store")
-	return resp, rawCover, res.resolvedBy, hit, nil
+	return msg, rawCover, res.resolvedBy, hit, nil
 }
 
 func (s *Service) buildDlpResponse(
@@ -273,7 +273,7 @@ func (s *Service) buildDlpResponse(
 	extractedURL string,
 	dlpResp *mediakitv1.ExtractDlpResponse,
 	resolvedBy string,
-) *connect.Response[mediakitv1.ParseResponse] {
+) *mediakitv1.ParseResponse {
 	title := strings.TrimSpace(dlpResp.GetTitle())
 	if title == "" {
 		title = spec.DisplayName + " media"
@@ -297,7 +297,7 @@ func (s *Service) buildDlpResponse(
 		kind = mediakitv1.MediaKind_MEDIA_KIND_AUDIO
 	}
 
-	return connect.NewResponse(&mediakitv1.ParseResponse{
+	return &mediakitv1.ParseResponse{
 		Platform:        spec.ID,
 		NormalizedUrl:   extractedURL,
 		Title:           title,
@@ -307,35 +307,37 @@ func (s *Service) buildDlpResponse(
 		Kind:            kind,
 		Assets:          assets,
 		ResolvedBy:      resolvedBy,
-	})
+	}
 }
 
 func (s *Service) ListPlatforms(
-	_ context.Context,
-	_ *connect.Request[mediakitv1.ListPlatformsRequest],
-) (*connect.Response[mediakitv1.ListPlatformsResponse], error) {
-	resp := connect.NewResponse(&mediakitv1.ListPlatformsResponse{
+	ctx context.Context,
+	_ *mediakitv1.ListPlatformsRequest,
+) (*mediakitv1.ListPlatformsResponse, error) {
+	if callInfo, ok := connect.CallInfoForServerContext(ctx); ok {
+		callInfo.ResponseHeader().Set("Cache-Control", "public, max-age=3600")
+	}
+	return &mediakitv1.ListPlatformsResponse{
 		Platforms: platform.ListProto(),
-	})
-	resp.Header().Set("Cache-Control", "public, max-age=3600")
-	return resp, nil
+	}, nil
 }
 
 func (s *Service) GetStats(
 	ctx context.Context,
-	_ *connect.Request[mediakitv1.GetStatsRequest],
-) (*connect.Response[mediakitv1.GetStatsResponse], error) {
+	_ *mediakitv1.GetStatsRequest,
+) (*mediakitv1.GetStatsResponse, error) {
 	sum, err := s.cfg.Store.Summary(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
 	}
-	resp := connect.NewResponse(&mediakitv1.GetStatsResponse{
+	if callInfo, ok := connect.CallInfoForServerContext(ctx); ok {
+		callInfo.ResponseHeader().Set("Cache-Control", "public, max-age=30")
+	}
+	return &mediakitv1.GetStatsResponse{
 		TotalParses: sum.TotalParses,
 		TodayParses: sum.TodayParses,
 		UniqueItems: sum.UniqueItems,
-	})
-	resp.Header().Set("Cache-Control", "public, max-age=30")
-	return resp, nil
+	}, nil
 }
 
 type execCandidate struct {
@@ -465,7 +467,7 @@ func (s *Service) parseNativeWithFallback(
 	return nil, "", lastErr
 }
 
-func (s *Service) buildNativeResponse(ctx context.Context, media *parsers.ParsedMedia, resolvedBy string) *connect.Response[mediakitv1.ParseResponse] {
+func (s *Service) buildNativeResponse(ctx context.Context, media *parsers.ParsedMedia, resolvedBy string) *mediakitv1.ParseResponse {
 	tid := traceid.FromContext(ctx).TraceID
 	coverURL := media.CoverURL
 	if coverURL != "" && s.cfg.Signer != nil && s.cfg.ProxyBaseURL != "" {
@@ -528,7 +530,7 @@ func (s *Service) buildNativeResponse(ctx context.Context, media *parsers.Parsed
 		})
 	}
 
-	resp := connect.NewResponse(&mediakitv1.ParseResponse{
+	return &mediakitv1.ParseResponse{
 		Platform:        media.Platform,
 		NormalizedUrl:   media.NormalizedURL,
 		Title:           media.Title,
@@ -540,9 +542,7 @@ func (s *Service) buildNativeResponse(ctx context.Context, media *parsers.Parsed
 		ResolvedBy:      resolvedBy,
 		Pages:           pages,
 		ActivePage:      media.ActivePage,
-	})
-	resp.Header().Set("Cache-Control", "public, s-maxage=600, stale-while-revalidate=3600")
-	return resp
+	}
 }
 
 type remoteNodeFetcher struct {
@@ -550,7 +550,11 @@ type remoteNodeFetcher struct {
 }
 
 func (f remoteNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (*parsers.FetchResponse, error) {
-	rpcReq := connect.NewRequest(&mediakitv1.ProxyFetchRequest{
+	callCtx, callInfo := connect.NewClientContext(ctx)
+	if f.node.Token != "" {
+		callInfo.RequestHeader().Set("Authorization", "Bearer "+f.node.Token)
+	}
+	res, err := f.node.Client.ProxyFetch(callCtx, &mediakitv1.ProxyFetchRequest{
 		Url:             req.URL,
 		Method:          req.Method,
 		Headers:         req.Headers,
@@ -558,18 +562,14 @@ func (f remoteNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) 
 		FollowRedirects: req.FollowRedirects,
 		TlsProfile:      req.TLSProfile,
 	})
-	if f.node.Token != "" {
-		rpcReq.Header().Set("Authorization", "Bearer "+f.node.Token)
-	}
-	res, err := f.node.Client.ProxyFetch(ctx, rpcReq)
 	if err != nil {
 		return nil, err
 	}
 	return &parsers.FetchResponse{
-		StatusCode: int(res.Msg.GetStatusCode()),
-		FinalURL:   res.Msg.GetFinalUrl(),
-		Headers:    res.Msg.GetHeaders(),
-		Body:       res.Msg.GetBody(),
+		StatusCode: int(res.GetStatusCode()),
+		FinalURL:   res.GetFinalUrl(),
+		Headers:    res.GetHeaders(),
+		Body:       res.GetBody(),
 	}, nil
 }
 
@@ -578,22 +578,22 @@ type localNodeFetcher struct {
 }
 
 func (f localNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (*parsers.FetchResponse, error) {
-	res, err := f.handler.ProxyFetch(ctx, connect.NewRequest(&mediakitv1.ProxyFetchRequest{
+	res, err := f.handler.ProxyFetch(ctx, &mediakitv1.ProxyFetchRequest{
 		Url:             req.URL,
 		Method:          req.Method,
 		Headers:         req.Headers,
 		Body:            req.Body,
 		FollowRedirects: req.FollowRedirects,
 		TlsProfile:      req.TLSProfile,
-	}))
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &parsers.FetchResponse{
-		StatusCode: int(res.Msg.GetStatusCode()),
-		FinalURL:   res.Msg.GetFinalUrl(),
-		Headers:    res.Msg.GetHeaders(),
-		Body:       res.Msg.GetBody(),
+		StatusCode: int(res.GetStatusCode()),
+		FinalURL:   res.GetFinalUrl(),
+		Headers:    res.GetHeaders(),
+		Body:       res.GetBody(),
 	}, nil
 }
 
@@ -626,17 +626,17 @@ func (s *Service) parseRenderedWithFallback(
 		}
 		breakerKey := "render:" + c.name
 		var (
-			res *connect.Response[mediakitv1.RenderPageResponse]
+			res *mediakitv1.RenderPageResponse
 			err error
 		)
 		if c.isLocal {
-			res, err = s.cfg.LocalNode.RenderPage(ctx, connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL}))
+			res, err = s.cfg.LocalNode.RenderPage(ctx, &mediakitv1.RenderPageRequest{Url: targetURL})
 		} else {
-			rpcReq := connect.NewRequest(&mediakitv1.RenderPageRequest{Url: targetURL})
+			callCtx, callInfo := connect.NewClientContext(ctx)
 			if c.remote.Token != "" {
-				rpcReq.Header().Set("Authorization", "Bearer "+c.remote.Token)
+				callInfo.RequestHeader().Set("Authorization", "Bearer "+c.remote.Token)
 			}
-			res, err = c.remote.Client.RenderPage(ctx, rpcReq)
+			res, err = c.remote.Client.RenderPage(callCtx, &mediakitv1.RenderPageRequest{Url: targetURL})
 		}
 		if err != nil {
 			if !c.isLocal {
@@ -647,8 +647,8 @@ func (s *Service) parseRenderedWithFallback(
 		if !c.isLocal {
 			s.breaker.RecordSuccess(breakerKey)
 		}
-		if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.Msg.GetFinalUrl(), res.Msg.GetHtml()); parseErr == nil {
-			return media, res.Msg.GetRenderedBy() + ":" + c.name, nil
+		if media, parseErr := parsers.ParseRenderedHTML(spec.ID, res.GetFinalUrl(), res.GetHtml()); parseErr == nil {
+			return media, res.GetRenderedBy() + ":" + c.name, nil
 		}
 	}
 	return nil, "", errors.New("kitesurf render fallback did not yield media")
@@ -669,29 +669,29 @@ func (s *Service) extractWithFallback(
 			continue
 		}
 		var (
-			res *connect.Response[mediakitv1.ExtractDlpResponse]
+			res *mediakitv1.ExtractDlpResponse
 			err error
 		)
 		if c.isLocal {
-			res, err = s.cfg.LocalNode.ExtractDlp(ctx, connect.NewRequest(&mediakitv1.ExtractDlpRequest{
-				Url:              targetURL,
-				PreferredQuality: preferredQuality,
-			}))
-		} else {
-			rpcReq := connect.NewRequest(&mediakitv1.ExtractDlpRequest{
+			res, err = s.cfg.LocalNode.ExtractDlp(ctx, &mediakitv1.ExtractDlpRequest{
 				Url:              targetURL,
 				PreferredQuality: preferredQuality,
 			})
+		} else {
+			callCtx, callInfo := connect.NewClientContext(ctx)
 			if c.remote.Token != "" {
-				rpcReq.Header().Set("Authorization", "Bearer "+c.remote.Token)
+				callInfo.RequestHeader().Set("Authorization", "Bearer "+c.remote.Token)
 			}
-			res, err = c.remote.Client.ExtractDlp(ctx, rpcReq)
+			res, err = c.remote.Client.ExtractDlp(callCtx, &mediakitv1.ExtractDlpRequest{
+				Url:              targetURL,
+				PreferredQuality: preferredQuality,
+			})
 		}
 		if err == nil {
 			if !c.isLocal {
 				s.breaker.RecordSuccess(breakerKey)
 			}
-			return res.Msg, "yt_dlp:" + c.name, nil
+			return res, "yt_dlp:" + c.name, nil
 		}
 		if !c.isLocal {
 			s.breaker.RecordFailure(breakerKey)
@@ -701,9 +701,9 @@ func (s *Service) extractWithFallback(
 	}
 
 	if lastErr == nil {
-		return nil, "", connect.NewError(connect.CodeFailedPrecondition, errors.New("no media nodes configured"))
+		return nil, "", connect.NewError(connect.CodeFailedPrecondition, "no media nodes configured")
 	}
-	return nil, "", connect.NewError(connect.CodeUnavailable, fmt.Errorf("all resolvers failed: %w", lastErr))
+	return nil, "", connect.Errorf(connect.CodeUnavailable, "all resolvers failed: %v", lastErr).WithCause(lastErr)
 }
 
 func (s *Service) isNodeHealthy(name string) bool {

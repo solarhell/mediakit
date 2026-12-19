@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/internal/browserhttp"
 	"github.com/solarhell/mediakit/backend/internal/traceid"
@@ -98,11 +98,10 @@ func NewService(cfg Config) *Service {
 
 func (s *Service) ProxyFetch(
 	ctx context.Context,
-	req *connect.Request[mediakitv1.ProxyFetchRequest],
-) (*connect.Response[mediakitv1.ProxyFetchResponse], error) {
-	msg := req.Msg
+	msg *mediakitv1.ProxyFetchRequest,
+) (*mediakitv1.ProxyFetchResponse, error) {
 	if strings.TrimSpace(msg.GetUrl()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("url is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, "url is required")
 	}
 
 	timeout := defaultFetchTimeout
@@ -122,15 +121,15 @@ func (s *Service) ProxyFetch(
 		MaxBodyBytes:    maxProxyBodyBytes,
 	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("upstream fetch failed: %w", err))
+		return nil, connect.Errorf(connect.CodeUnavailable, "upstream fetch failed: %v", err).WithCause(err)
 	}
 
-	return connect.NewResponse(&mediakitv1.ProxyFetchResponse{
+	return &mediakitv1.ProxyFetchResponse{
 		StatusCode: int32(resp.StatusCode),
 		FinalUrl:   resp.FinalURL,
 		Headers:    resp.Headers,
 		Body:       resp.Body,
-	}), nil
+	}, nil
 }
 
 type ytdlpPayload struct {
@@ -160,26 +159,26 @@ type ytdlpFormat struct {
 
 func (s *Service) ExtractDlp(
 	ctx context.Context,
-	req *connect.Request[mediakitv1.ExtractDlpRequest],
-) (*connect.Response[mediakitv1.ExtractDlpResponse], error) {
-	targetURL := strings.TrimSpace(req.Msg.GetUrl())
+	req *mediakitv1.ExtractDlpRequest,
+) (*mediakitv1.ExtractDlpResponse, error) {
+	targetURL := strings.TrimSpace(req.GetUrl())
 	if targetURL == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("url is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, "url is required")
 	}
 	if _, err := exec.LookPath(s.cfg.YtdlpBin); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("yt-dlp binary not found: %w", err))
+		return nil, connect.Errorf(connect.CodeFailedPrecondition, "yt-dlp binary not found: %v", err).WithCause(err)
 	}
 
 	select {
 	case s.dlpSem <- struct{}{}:
 		defer func() { <-s.dlpSem }()
 	case <-ctx.Done():
-		return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err().Error()).WithCause(ctx.Err())
 	}
 
 	timeout := defaultDlpTimeout
-	if req.Msg.GetTimeoutMs() > 0 {
-		timeout = time.Duration(req.Msg.GetTimeoutMs()) * time.Millisecond
+	if req.GetTimeoutMs() > 0 {
+		timeout = time.Duration(req.GetTimeoutMs()) * time.Millisecond
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -200,12 +199,12 @@ func (s *Service) ExtractDlp(
 		if errMsg == "" {
 			errMsg = err.Error()
 		}
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("yt-dlp failed: %s", errMsg))
+		return nil, connect.Errorf(connect.CodeUnavailable, "yt-dlp failed: %s", errMsg)
 	}
 
 	var parsed ytdlpPayload
 	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("decode yt-dlp json: %w", err))
+		return nil, connect.Errorf(connect.CodeInternal, "decode yt-dlp json: %v", err).WithCause(err)
 	}
 
 	out := &mediakitv1.ExtractDlpResponse{
@@ -269,23 +268,23 @@ func (s *Service) ExtractDlp(
 		})
 	}
 
-	return connect.NewResponse(out), nil
+	return out, nil
 }
 
 // RenderPage calls Cloudflare Browser Run (browser=kitesurf) first; on 429 or missing CF config,
 // falls back to a self-hosted Kitesurf endpoint if configured.
 func (s *Service) RenderPage(
 	ctx context.Context,
-	req *connect.Request[mediakitv1.RenderPageRequest],
-) (*connect.Response[mediakitv1.RenderPageResponse], error) {
-	targetURL := strings.TrimSpace(req.Msg.GetUrl())
+	req *mediakitv1.RenderPageRequest,
+) (*mediakitv1.RenderPageResponse, error) {
+	targetURL := strings.TrimSpace(req.GetUrl())
 	if targetURL == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("url is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, "url is required")
 	}
 
 	timeout := defaultRenderTimeout
-	if req.Msg.GetTimeoutMs() > 0 {
-		timeout = time.Duration(req.Msg.GetTimeoutMs()) * time.Millisecond
+	if req.GetTimeoutMs() > 0 {
+		timeout = time.Duration(req.GetTimeoutMs()) * time.Millisecond
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -294,12 +293,12 @@ func (s *Service) RenderPage(
 	if s.cfg.CFAccountID != "" && s.cfg.CFAPIToken != "" {
 		html, status, err := s.renderViaCloudflareKitesurf(runCtx, targetURL)
 		if err == nil {
-			return connect.NewResponse(&mediakitv1.RenderPageResponse{
+			return &mediakitv1.RenderPageResponse{
 				StatusCode: int32(status),
 				FinalUrl:   targetURL,
 				Html:       html,
 				RenderedBy: "kitesurf:cf",
-			}), nil
+			}, nil
 		}
 		traceid.Logger(ctx, s.logger).Warn("cloudflare kitesurf render failed, checking self-hosted fallback", "error", err)
 	}
@@ -308,17 +307,17 @@ func (s *Service) RenderPage(
 	if s.cfg.SelfHostedKitesurf != "" {
 		html, status, err := s.renderViaSelfHosted(runCtx, targetURL)
 		if err == nil {
-			return connect.NewResponse(&mediakitv1.RenderPageResponse{
+			return &mediakitv1.RenderPageResponse{
 				StatusCode: int32(status),
 				FinalUrl:   targetURL,
 				Html:       html,
 				RenderedBy: "kitesurf:self_hosted",
-			}), nil
+			}, nil
 		}
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("self-hosted kitesurf failed: %w", err))
+		return nil, connect.Errorf(connect.CodeUnavailable, "self-hosted kitesurf failed: %v", err).WithCause(err)
 	}
 
-	return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("no kitesurf renderer configured"))
+	return nil, connect.NewError(connect.CodeFailedPrecondition, "no kitesurf renderer configured")
 }
 
 func (s *Service) renderViaCloudflareKitesurf(ctx context.Context, targetURL string) (string, int, error) {
@@ -427,16 +426,16 @@ func (s *Service) renderViaSelfHosted(ctx context.Context, targetURL string) (st
 
 func (s *Service) Health(
 	_ context.Context,
-	_ *connect.Request[mediakitv1.HealthRequest],
-) (*connect.Response[mediakitv1.HealthResponse], error) {
+	_ *mediakitv1.HealthRequest,
+) (*mediakitv1.HealthResponse, error) {
 	_, dlpErr := exec.LookPath(s.cfg.YtdlpBin)
 	kitesurfReady := (s.cfg.CFAccountID != "" && s.cfg.CFAPIToken != "") || s.cfg.SelfHostedKitesurf != ""
-	return connect.NewResponse(&mediakitv1.HealthResponse{
+	return &mediakitv1.HealthResponse{
 		NodeId:            s.cfg.NodeID,
 		Region:            s.cfg.Region,
 		DlpAvailable:      dlpErr == nil,
 		KitesurfAvailable: kitesurfReady,
-	}), nil
+	}, nil
 }
 
 func inferMime(ext string, hasVideo, hasAudio, isHLS bool) string {

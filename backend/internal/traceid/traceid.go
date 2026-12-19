@@ -5,10 +5,19 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
-	"net/http"
 	"regexp"
 	"strings"
 )
+
+// HeaderGetter reads a single header value by name (satisfied by http.Header and *connect.Header).
+type HeaderGetter interface {
+	Get(key string) string
+}
+
+// HeaderSetter sets a header value by name (satisfied by http.Header and *connect.Header).
+type HeaderSetter interface {
+	Set(key, value string)
+}
 
 const (
 	HeaderRequestID   = "X-Request-ID"
@@ -53,7 +62,7 @@ func FromContext(ctx context.Context) Info {
 
 // ExtractOrCreate extracts valid X-Request-ID and W3C traceparent from incoming headers,
 // generating fresh cryptographically random identifiers when missing or invalid.
-func ExtractOrCreate(h http.Header) Info {
+func ExtractOrCreate(h HeaderGetter) Info {
 	info := Info{
 		RequestID: newRequestID(),
 		SpanID:    randomHex(8),
@@ -86,7 +95,7 @@ func FormatTraceparent(traceID, spanID string) string {
 }
 
 // InjectOutbound propagates RequestID and W3C traceparent to a downstream HTTP/ConnectRPC call.
-func InjectOutbound(ctx context.Context, h http.Header) {
+func InjectOutbound(ctx context.Context, h HeaderSetter) {
 	if h == nil {
 		return
 	}

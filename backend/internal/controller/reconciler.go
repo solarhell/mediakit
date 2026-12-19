@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/gen/mediakit/v1/mediakitv1connect"
 )
@@ -108,12 +108,12 @@ func (r *Reconciler) probeOne(ctx context.Context, t Target) {
 	probeCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
-	req := connect.NewRequest(&mediakitv1.HealthRequest{})
+	callCtx, callInfo := connect.NewClientContext(probeCtx)
 	if t.Token != "" {
-		req.Header().Set("Authorization", "Bearer "+t.Token)
+		callInfo.RequestHeader().Set("Authorization", "Bearer "+t.Token)
 	}
 	start := time.Now()
-	resp, err := t.Client.Health(probeCtx, req)
+	resp, err := t.Client.Health(callCtx, &mediakitv1.HealthRequest{})
 	elapsed := time.Since(start).Milliseconds()
 
 	st := NodeStatus{
@@ -129,8 +129,8 @@ func (r *Reconciler) probeOne(ctx context.Context, t Target) {
 		r.logger.Warn("node health probe failed", "node", t.Name, "region", t.Region, "error", err)
 	} else {
 		st.Healthy = true
-		st.DlpAvailable = resp.Msg.GetDlpAvailable()
-		st.KitesurfAvailable = resp.Msg.GetKitesurfAvailable()
+		st.DlpAvailable = resp.GetDlpAvailable()
+		st.KitesurfAvailable = resp.GetKitesurfAvailable()
 	}
 
 	r.mu.Lock()

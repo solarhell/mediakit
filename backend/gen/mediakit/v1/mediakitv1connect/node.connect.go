@@ -5,200 +5,211 @@
 package mediakitv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// NodeServiceName is the fully-qualified name of the NodeService service.
 	NodeServiceName = "mediakit.v1.NodeService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// NodeServiceProxyFetchProcedure is the fully-qualified name of the NodeService's ProxyFetch RPC.
+	// NodeServiceProxyFetchProcedure is the procedure name of the NodeService's ProxyFetch RPC.
 	NodeServiceProxyFetchProcedure = "/mediakit.v1.NodeService/ProxyFetch"
-	// NodeServiceExtractDlpProcedure is the fully-qualified name of the NodeService's ExtractDlp RPC.
+	// NodeServiceExtractDlpProcedure is the procedure name of the NodeService's ExtractDlp RPC.
 	NodeServiceExtractDlpProcedure = "/mediakit.v1.NodeService/ExtractDlp"
-	// NodeServiceRenderPageProcedure is the fully-qualified name of the NodeService's RenderPage RPC.
+	// NodeServiceRenderPageProcedure is the procedure name of the NodeService's RenderPage RPC.
 	NodeServiceRenderPageProcedure = "/mediakit.v1.NodeService/RenderPage"
-	// NodeServiceHealthProcedure is the fully-qualified name of the NodeService's Health RPC.
+	// NodeServiceHealthProcedure is the procedure name of the NodeService's Health RPC.
 	NodeServiceHealthProcedure = "/mediakit.v1.NodeService/Health"
+)
+
+var (
+	nodeServiceProxyFetchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mediakit_v1_node_proto.Services().ByName("NodeService").Methods().ByName("ProxyFetch"),
+			Procedure:  NodeServiceProxyFetchProcedure,
+		}
+	})
+	nodeServiceExtractDlpSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mediakit_v1_node_proto.Services().ByName("NodeService").Methods().ByName("ExtractDlp"),
+			Procedure:  NodeServiceExtractDlpProcedure,
+		}
+	})
+	nodeServiceRenderPageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mediakit_v1_node_proto.Services().ByName("NodeService").Methods().ByName("RenderPage"),
+			Procedure:  NodeServiceRenderPageProcedure,
+		}
+	})
+	nodeServiceHealthSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_mediakit_v1_node_proto.Services().ByName("NodeService").Methods().ByName("Health"),
+			Procedure:        NodeServiceHealthProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // NodeServiceClient is a client for the mediakit.v1.NodeService service.
 type NodeServiceClient interface {
 	// ProxyFetch executes an HTTP request from the node's egress IP and returns the raw response.
-	ProxyFetch(context.Context, *connect.Request[v1.ProxyFetchRequest]) (*connect.Response[v1.ProxyFetchResponse], error)
+	ProxyFetch(context.Context, *v1.ProxyFetchRequest) (*v1.ProxyFetchResponse, error)
 	// ExtractDlp runs the node's bounded yt-dlp pool against a target URL.
-	ExtractDlp(context.Context, *connect.Request[v1.ExtractDlpRequest]) (*connect.Response[v1.ExtractDlpResponse], error)
+	ExtractDlp(context.Context, *v1.ExtractDlpRequest) (*v1.ExtractDlpResponse, error)
 	// RenderPage renders a JS-heavy page via Cloudflare Browser Run (Kitesurf)
 	// or a self-hosted Kitesurf engine.
-	RenderPage(context.Context, *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error)
+	RenderPage(context.Context, *v1.RenderPageRequest) (*v1.RenderPageResponse, error)
 	// Health reports node region, capabilities, and readiness.
-	Health(context.Context, *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error)
+	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 }
 
-// NewNodeServiceClient constructs a client for the mediakit.v1.NodeService service. By default, it
-// uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and sends
-// uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC() or
-// connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewNodeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) NodeServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	nodeServiceMethods := v1.File_mediakit_v1_node_proto.Services().ByName("NodeService").Methods()
-	return &nodeServiceClient{
-		proxyFetch: connect.NewClient[v1.ProxyFetchRequest, v1.ProxyFetchResponse](
-			httpClient,
-			baseURL+NodeServiceProxyFetchProcedure,
-			connect.WithSchema(nodeServiceMethods.ByName("ProxyFetch")),
-			connect.WithClientOptions(opts...),
-		),
-		extractDlp: connect.NewClient[v1.ExtractDlpRequest, v1.ExtractDlpResponse](
-			httpClient,
-			baseURL+NodeServiceExtractDlpProcedure,
-			connect.WithSchema(nodeServiceMethods.ByName("ExtractDlp")),
-			connect.WithClientOptions(opts...),
-		),
-		renderPage: connect.NewClient[v1.RenderPageRequest, v1.RenderPageResponse](
-			httpClient,
-			baseURL+NodeServiceRenderPageProcedure,
-			connect.WithSchema(nodeServiceMethods.ByName("RenderPage")),
-			connect.WithClientOptions(opts...),
-		),
-		health: connect.NewClient[v1.HealthRequest, v1.HealthResponse](
-			httpClient,
-			baseURL+NodeServiceHealthProcedure,
-			connect.WithSchema(nodeServiceMethods.ByName("Health")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// nodeServiceClient implements NodeServiceClient.
-type nodeServiceClient struct {
-	proxyFetch *connect.Client[v1.ProxyFetchRequest, v1.ProxyFetchResponse]
-	extractDlp *connect.Client[v1.ExtractDlpRequest, v1.ExtractDlpResponse]
-	renderPage *connect.Client[v1.RenderPageRequest, v1.RenderPageResponse]
-	health     *connect.Client[v1.HealthRequest, v1.HealthResponse]
-}
-
-// ProxyFetch calls mediakit.v1.NodeService.ProxyFetch.
-func (c *nodeServiceClient) ProxyFetch(ctx context.Context, req *connect.Request[v1.ProxyFetchRequest]) (*connect.Response[v1.ProxyFetchResponse], error) {
-	return c.proxyFetch.CallUnary(ctx, req)
-}
-
-// ExtractDlp calls mediakit.v1.NodeService.ExtractDlp.
-func (c *nodeServiceClient) ExtractDlp(ctx context.Context, req *connect.Request[v1.ExtractDlpRequest]) (*connect.Response[v1.ExtractDlpResponse], error) {
-	return c.extractDlp.CallUnary(ctx, req)
-}
-
-// RenderPage calls mediakit.v1.NodeService.RenderPage.
-func (c *nodeServiceClient) RenderPage(ctx context.Context, req *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error) {
-	return c.renderPage.CallUnary(ctx, req)
-}
-
-// Health calls mediakit.v1.NodeService.Health.
-func (c *nodeServiceClient) Health(ctx context.Context, req *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error) {
-	return c.health.CallUnary(ctx, req)
+// NewNodeServiceClient constructs a client for the mediakit.v1.NodeService service. Multiple
+// service clients may share a single connect.Client.
+func NewNodeServiceClient(client *connect.Client) NodeServiceClient {
+	return &nodeServiceClient{client: client}
 }
 
 // NodeServiceHandler is an implementation of the mediakit.v1.NodeService service.
 type NodeServiceHandler interface {
 	// ProxyFetch executes an HTTP request from the node's egress IP and returns the raw response.
-	ProxyFetch(context.Context, *connect.Request[v1.ProxyFetchRequest]) (*connect.Response[v1.ProxyFetchResponse], error)
+	ProxyFetch(context.Context, *v1.ProxyFetchRequest) (*v1.ProxyFetchResponse, error)
 	// ExtractDlp runs the node's bounded yt-dlp pool against a target URL.
-	ExtractDlp(context.Context, *connect.Request[v1.ExtractDlpRequest]) (*connect.Response[v1.ExtractDlpResponse], error)
+	ExtractDlp(context.Context, *v1.ExtractDlpRequest) (*v1.ExtractDlpResponse, error)
 	// RenderPage renders a JS-heavy page via Cloudflare Browser Run (Kitesurf)
 	// or a self-hosted Kitesurf engine.
-	RenderPage(context.Context, *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error)
+	RenderPage(context.Context, *v1.RenderPageRequest) (*v1.RenderPageResponse, error)
 	// Health reports node region, capabilities, and readiness.
-	Health(context.Context, *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error)
+	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 }
 
-// NewNodeServiceHandler builds an HTTP handler from the service implementation. It returns the path
-// on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewNodeServiceHandler(svc NodeServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	nodeServiceMethods := v1.File_mediakit_v1_node_proto.Services().ByName("NodeService").Methods()
-	nodeServiceProxyFetchHandler := connect.NewUnaryHandler(
-		NodeServiceProxyFetchProcedure,
-		svc.ProxyFetch,
-		connect.WithSchema(nodeServiceMethods.ByName("ProxyFetch")),
-		connect.WithHandlerOptions(opts...),
+// RegisterNodeServiceHandler registers svc as the mediakit.v1.NodeService implementation on server.
+func RegisterNodeServiceHandler(server *connect.Server, svc NodeServiceHandler) {
+	adapter := nodeServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: nodeServiceProxyFetchSpec(), Handler: adapter.proxyFetch},
+		connect.Method{Spec: nodeServiceExtractDlpSpec(), Handler: adapter.extractDlp},
+		connect.Method{Spec: nodeServiceRenderPageSpec(), Handler: adapter.renderPage},
+		connect.Method{Spec: nodeServiceHealthSpec(), Handler: adapter.health},
 	)
-	nodeServiceExtractDlpHandler := connect.NewUnaryHandler(
-		NodeServiceExtractDlpProcedure,
-		svc.ExtractDlp,
-		connect.WithSchema(nodeServiceMethods.ByName("ExtractDlp")),
-		connect.WithHandlerOptions(opts...),
-	)
-	nodeServiceRenderPageHandler := connect.NewUnaryHandler(
-		NodeServiceRenderPageProcedure,
-		svc.RenderPage,
-		connect.WithSchema(nodeServiceMethods.ByName("RenderPage")),
-		connect.WithHandlerOptions(opts...),
-	)
-	nodeServiceHealthHandler := connect.NewUnaryHandler(
-		NodeServiceHealthProcedure,
-		svc.Health,
-		connect.WithSchema(nodeServiceMethods.ByName("Health")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/mediakit.v1.NodeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case NodeServiceProxyFetchProcedure:
-			nodeServiceProxyFetchHandler.ServeHTTP(w, r)
-		case NodeServiceExtractDlpProcedure:
-			nodeServiceExtractDlpHandler.ServeHTTP(w, r)
-		case NodeServiceRenderPageProcedure:
-			nodeServiceRenderPageHandler.ServeHTTP(w, r)
-		case NodeServiceHealthProcedure:
-			nodeServiceHealthHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedNodeServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedNodeServiceHandler struct{}
 
-func (UnimplementedNodeServiceHandler) ProxyFetch(context.Context, *connect.Request[v1.ProxyFetchRequest]) (*connect.Response[v1.ProxyFetchResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.NodeService.ProxyFetch is not implemented"))
+func (UnimplementedNodeServiceHandler) ProxyFetch(context.Context, *v1.ProxyFetchRequest) (*v1.ProxyFetchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.NodeService.ProxyFetch is not implemented")
 }
 
-func (UnimplementedNodeServiceHandler) ExtractDlp(context.Context, *connect.Request[v1.ExtractDlpRequest]) (*connect.Response[v1.ExtractDlpResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.NodeService.ExtractDlp is not implemented"))
+func (UnimplementedNodeServiceHandler) ExtractDlp(context.Context, *v1.ExtractDlpRequest) (*v1.ExtractDlpResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.NodeService.ExtractDlp is not implemented")
 }
 
-func (UnimplementedNodeServiceHandler) RenderPage(context.Context, *connect.Request[v1.RenderPageRequest]) (*connect.Response[v1.RenderPageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.NodeService.RenderPage is not implemented"))
+func (UnimplementedNodeServiceHandler) RenderPage(context.Context, *v1.RenderPageRequest) (*v1.RenderPageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.NodeService.RenderPage is not implemented")
 }
 
-func (UnimplementedNodeServiceHandler) Health(context.Context, *connect.Request[v1.HealthRequest]) (*connect.Response[v1.HealthResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mediakit.v1.NodeService.Health is not implemented"))
+func (UnimplementedNodeServiceHandler) Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mediakit.v1.NodeService.Health is not implemented")
+}
+
+type nodeServiceClient struct {
+	client *connect.Client
+}
+
+func (c *nodeServiceClient) ProxyFetch(ctx context.Context, req *v1.ProxyFetchRequest) (*v1.ProxyFetchResponse, error) {
+	var res v1.ProxyFetchResponse
+	if err := c.client.CallUnary(ctx, nodeServiceProxyFetchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodeServiceClient) ExtractDlp(ctx context.Context, req *v1.ExtractDlpRequest) (*v1.ExtractDlpResponse, error) {
+	var res v1.ExtractDlpResponse
+	if err := c.client.CallUnary(ctx, nodeServiceExtractDlpSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodeServiceClient) RenderPage(ctx context.Context, req *v1.RenderPageRequest) (*v1.RenderPageResponse, error) {
+	var res v1.RenderPageResponse
+	if err := c.client.CallUnary(ctx, nodeServiceRenderPageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nodeServiceClient) Health(ctx context.Context, req *v1.HealthRequest) (*v1.HealthResponse, error) {
+	var res v1.HealthResponse
+	if err := c.client.CallUnary(ctx, nodeServiceHealthSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type nodeServiceHandler struct{ svc NodeServiceHandler }
+
+func (h nodeServiceHandler) proxyFetch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProxyFetchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ProxyFetch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodeServiceHandler) extractDlp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ExtractDlpRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ExtractDlp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodeServiceHandler) renderPage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenderPageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenderPage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nodeServiceHandler) health(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HealthRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Health(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

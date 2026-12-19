@@ -4,12 +4,23 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(__dirname, "..");
-const distDir = path.join(webRoot, "dist");
+const cfAssetsDir = path.join(webRoot, ".cloudflare", "output", "v1", "workers", "default", "assets");
+const legacyDistDir = path.join(webRoot, "dist");
 const ssrDir = path.join(webRoot, "dist-ssr");
 const siteUrl = (process.env.VITE_SITE_URL || "https://mediakit.example.com").replace(/\/+$/, "");
 const adsenseClient = (process.env.VITE_ADSENSE_CLIENT || "").trim();
 
+async function resolveDistDir() {
+  try {
+    await fs.access(path.join(cfAssetsDir, "index.html"));
+    return cfAssetsDir;
+  } catch {
+    return legacyDistDir;
+  }
+}
+
 async function main() {
+  const distDir = await resolveDistDir();
   const templatePath = path.join(distDir, "index.html");
   const template = await fs.readFile(templatePath, "utf8");
 

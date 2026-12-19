@@ -14,7 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
@@ -86,15 +87,13 @@ func main() {
 		})
 
 		nodeSecret := os.Getenv("MEDIAKIT_NODE_TOKEN")
-		path, handler := mediakitv1connect.NewNodeServiceHandler(
-			localNode,
-			connect.WithInterceptors(
-				traceid.NewServerInterceptor(logger, *nodeID, *region),
-				auth.NewBearerInterceptor(nodeSecret),
-			),
+		nodeServer := connect.NewServer(
+			traceid.NewServerInterceptor(logger, *nodeID, *region),
+			auth.NewBearerInterceptor(nodeSecret),
 		)
-		mux.Handle(path, handler)
-		logger.Info("registered NodeService", "path", path, "node_id", *nodeID, "region", *region)
+		mediakitv1connect.RegisterNodeServiceHandler(nodeServer, localNode)
+		connecthttp.Mount(mux, nodeServer)
+		logger.Info("registered NodeService", "service", mediakitv1connect.NodeServiceName, "node_id", *nodeID, "region", *region)
 	}
 
 	var reconciler *controller.Reconciler
@@ -142,12 +141,12 @@ func main() {
 			Signer:        signer,
 			Logger:        logger,
 		})
-		path, handler := mediakitv1connect.NewMediaServiceHandler(
-			gw,
-			connect.WithInterceptors(traceid.NewServerInterceptor(logger, *nodeID, *region)),
+		mediaServer := connect.NewServer(
+			traceid.NewServerInterceptor(logger, *nodeID, *region),
 		)
-		mux.Handle(path, handler)
-		logger.Info("registered MediaService", "path", path, "remote_nodes", len(remoteNodes))
+		mediakitv1connect.RegisterMediaServiceHandler(mediaServer, gw)
+		connecthttp.Mount(mux, mediaServer)
+		logger.Info("registered MediaService", "service", mediakitv1connect.MediaServiceName, "remote_nodes", len(remoteNodes))
 	}
 
 	specs := []hotupgrade.ListenerSpec{{Name: "api", Addr: *addr}}
@@ -311,9 +310,10 @@ func loadRemoteNodes(raw string, logger *slog.Logger) ([]gateway.RegionalNode, [
 			continue
 		}
 		client := mediakitv1connect.NewNodeServiceClient(
-			httpClient,
-			sp.URL,
-			connect.WithInterceptors(traceid.NewClientInterceptor()),
+			connect.NewClient(
+				connecthttp.NewTransport(httpClient, sp.URL),
+				traceid.NewClientInterceptor(),
+			),
 		)
 		nodes = append(nodes, gateway.RegionalNode{
 			Name:   sp.Name,
