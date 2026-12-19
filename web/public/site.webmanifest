@@ -1,0 +1,21 @@
+{
+  "name": "MediaKit",
+  "short_name": "MediaKit",
+  "description": "Free watermark-free HD video, audio, and image gallery downloader.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

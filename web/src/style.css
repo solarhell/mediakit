@@ -893,6 +893,14 @@ body {
   border-color: #58a6ff;
 }
 
+.ad-slot {
+  margin-top: 28px;
+  min-height: 100px;
+  border-radius: 12px;
+  overflow: hidden;
+  text-align: center;
+}
+
 .faq {
   margin-top: 32px;
 }

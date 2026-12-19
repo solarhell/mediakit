@@ -7,6 +7,7 @@ const webRoot = path.resolve(__dirname, "..");
 const distDir = path.join(webRoot, "dist");
 const ssrDir = path.join(webRoot, "dist-ssr");
 const siteUrl = (process.env.VITE_SITE_URL || "https://mediakit.example.com").replace(/\/+$/, "");
+const adsenseClient = (process.env.VITE_ADSENSE_CLIENT || "").trim();
 
 async function main() {
   const templatePath = path.join(distDir, "index.html");
@@ -20,13 +21,14 @@ async function main() {
   const {
     getAllPrerenderPaths,
     renderRoute,
+    generateAdsTxt,
     generateSitemapXml,
     generateRobotsTxt
   } = await import(serverEntryUrl);
 
   const routes = getAllPrerenderPaths();
   for (const routePath of routes) {
-    const { htmlLang, headTags, appHtml } = renderRoute(routePath, siteUrl);
+    const { htmlLang, headTags, appHtml } = renderRoute(routePath, siteUrl, adsenseClient);
     const normalizedRoute = routePath === "/" ? "/" : routePath.replace(/\/+$/, "");
     const html = template
       .replace(/<html lang="[^"]*">/, `<html lang="${htmlLang}">`)
@@ -47,9 +49,15 @@ async function main() {
 
   await fs.writeFile(path.join(distDir, "sitemap.xml"), generateSitemapXml(siteUrl), "utf8");
   await fs.writeFile(path.join(distDir, "robots.txt"), generateRobotsTxt(siteUrl), "utf8");
+  const adsTxt = generateAdsTxt(adsenseClient);
+  if (adsTxt) {
+    await fs.writeFile(path.join(distDir, "ads.txt"), adsTxt, "utf8");
+  }
   await fs.rm(ssrDir, { recursive: true, force: true });
 
-  console.log(`Prerendered ${routes.length} routes + sitemap.xml + robots.txt for ${siteUrl}`);
+  console.log(
+    `Prerendered ${routes.length} routes + sitemap.xml + robots.txt${adsTxt ? " + ads.txt" : ""} for ${siteUrl}`
+  );
 }
 
 main().catch((err) => {

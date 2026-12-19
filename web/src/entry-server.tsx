@@ -6,12 +6,13 @@ import { createSsrI18n, DEFAULT_LANG } from "./i18n";
 import { getAllPrerenderPaths, parseRoute } from "./routes";
 import {
   buildSeoMeta,
+  generateAdsTxt,
   generateRobotsTxt,
   generateSitemapXml,
   renderSeoHeadTags
 } from "./seo";
 
-export { getAllPrerenderPaths, generateRobotsTxt, generateSitemapXml };
+export { getAllPrerenderPaths, generateAdsTxt, generateRobotsTxt, generateSitemapXml };
 
 export interface RenderedRoute {
   htmlLang: string;
@@ -19,7 +20,11 @@ export interface RenderedRoute {
   appHtml: string;
 }
 
-export function renderRoute(pathname: string, siteUrl: string): RenderedRoute {
+export function renderRoute(
+  pathname: string,
+  siteUrl: string,
+  adsenseClient?: string
+): RenderedRoute {
   const route = parseRoute(pathname);
   const lang = route.lang ?? DEFAULT_LANG;
   const i18n = createSsrI18n(lang);
@@ -33,7 +38,7 @@ export function renderRoute(pathname: string, siteUrl: string): RenderedRoute {
   );
 
   const meta = buildSeoMeta(route, lang, i18n.t.bind(i18n), siteUrl);
-  const headTags = renderSeoHeadTags(meta);
+  const headTags = renderSeoHeadTags(meta, adsenseClient);
 
   return {
     htmlLang: meta.htmlLang,

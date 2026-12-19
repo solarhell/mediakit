@@ -2,7 +2,8 @@ import { FormEvent, lazy, type MouseEvent, Suspense, useEffect, useMemo, useRef,
 import { useTranslation } from "react-i18next";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { mediaClient } from "./client";
-import { trackEvent } from "./analytics";
+import { trackEvent, trackPageView } from "./analytics";
+import { AdSlot } from "./components/AdSlot";
 import { LegalView } from "./LegalPages";
 import {
   DEFAULT_LANG,
@@ -221,7 +222,7 @@ export function App({ initialPath }: AppProps) {
     };
   }, [route, result?.shortId, t]);
 
-  // Keep <title>, <meta>, robots, canonical, hreflang, and JSON-LD in sync during SPA transitions.
+  // Keep <title>, <meta>, robots, canonical, hreflang, JSON-LD, and GA4 page_view in sync.
   useEffect(() => {
     const meta = buildSeoMeta(
       route,
@@ -231,6 +232,9 @@ export function App({ initialPath }: AppProps) {
       route.page === "item" ? result?.title : undefined
     );
     applySeoMetaToDocument(meta);
+    if (typeof window !== "undefined") {
+      trackPageView(window.location.pathname, meta.title);
+    }
   }, [route, lang, t, result?.title]);
 
   function navigateTo(nextPath: string, nextLang?: Lang) {
@@ -357,7 +361,13 @@ export function App({ initialPath }: AppProps) {
   }
 
   function togglePreview() {
-    setShowPreview((prev) => !prev);
+    setShowPreview((prev) => {
+      const next = !prev;
+      if (next && result) {
+        trackEvent("preview_open", { platform: result.platform });
+      }
+      return next;
+    });
   }
 
   function togglePin(id: string) {
@@ -605,7 +615,10 @@ export function App({ initialPath }: AppProps) {
                       <button
                         type="button"
                         className="ghost-btn share-btn"
-                        onClick={() => void onCopy("share-page", shareUrl)}
+                        onClick={() => {
+                          trackEvent("share_link_copy", { platform: result.platform });
+                          void onCopy("share-page", shareUrl);
+                        }}
                       >
                         {copiedId === "share-page"
                           ? t("common.shareCopied")
@@ -954,6 +967,11 @@ export function App({ initialPath }: AppProps) {
                   ))}
                 </section>
               )}
+
+              <AdSlot
+                slot={import.meta.env.VITE_ADSENSE_SLOT_MAIN}
+                routeKey={`${route.page}:${activePlatform ?? "home"}:${lang}`}
+              />
 
               <section className="faq">
                 <h2>{t("common.faqTitle")}</h2>

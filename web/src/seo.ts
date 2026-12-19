@@ -20,6 +20,9 @@ export interface SeoMeta {
   canonical: string;
   htmlLang: string;
   ogLocale: string;
+  ogLocaleAlternates: string[];
+  ogImage: string;
+  ogImageAlt: string;
   robots?: string;
   alternates: HreflangLink[];
   jsonLd: Record<string, unknown>[];
@@ -78,6 +81,12 @@ export function buildSeoMeta(
   const alternates = buildAlternates(route, base);
   const htmlLang = htmlLangCode(lang);
   const ogLocale = ogLocaleCode(lang);
+  const ogLocaleAlternates =
+    route.page === "item"
+      ? []
+      : SUPPORTED_LANGS.filter((l) => l !== lang).map((l) => ogLocaleCode(l));
+  const ogImage = `${base}/og-image.png`;
+  const ogImageAlt = "MediaKit — Free Watermark-Free HD Video, Audio & Gallery Saver";
 
   if (route.page === "item") {
     const cleanTitle = (itemTitle || "").trim();
@@ -90,6 +99,9 @@ export function buildSeoMeta(
       canonical,
       htmlLang,
       ogLocale,
+      ogLocaleAlternates: [],
+      ogImage,
+      ogImageAlt,
       robots: "noindex, nofollow",
       alternates: [],
       jsonLd: []
@@ -105,9 +117,17 @@ export function buildSeoMeta(
     const jsonLd: Record<string, unknown>[] = [
       {
         "@context": "https://schema.org",
+        "@type": "WebSite",
+        name: "MediaKit",
+        url: `${base}/`,
+        inLanguage: htmlLang
+      },
+      {
+        "@context": "https://schema.org",
         "@type": "WebApplication",
         name: "MediaKit",
         url: canonical,
+        image: ogImage,
         applicationCategory: "MultimediaApplication",
         operatingSystem: "Any",
         inLanguage: htmlLang,
@@ -132,7 +152,18 @@ export function buildSeoMeta(
       }
     ];
 
-    return { title, description, canonical, htmlLang, ogLocale, alternates, jsonLd };
+    return {
+      title,
+      description,
+      canonical,
+      htmlLang,
+      ogLocale,
+      ogLocaleAlternates,
+      ogImage,
+      ogImageAlt,
+      alternates,
+      jsonLd
+    };
   }
 
   if (route.page === "platform") {
@@ -151,6 +182,7 @@ export function buildSeoMeta(
         "@type": "WebApplication",
         name: `MediaKit — ${platformName}`,
         url: canonical,
+        image: ogImage,
         applicationCategory: "MultimediaApplication",
         operatingSystem: "Any",
         inLanguage: htmlLang,
@@ -193,7 +225,18 @@ export function buildSeoMeta(
       }
     ];
 
-    return { title, description, canonical, htmlLang, ogLocale, alternates, jsonLd };
+    return {
+      title,
+      description,
+      canonical,
+      htmlLang,
+      ogLocale,
+      ogLocaleAlternates,
+      ogImage,
+      ogImageAlt: `${platformName} — ${ogImageAlt}`,
+      alternates,
+      jsonLd
+    };
   }
 
   const l = route.legal;
@@ -222,7 +265,18 @@ export function buildSeoMeta(
     }
   ];
 
-  return { title, description, canonical, htmlLang, ogLocale, alternates, jsonLd };
+  return {
+    title,
+    description,
+    canonical,
+    htmlLang,
+    ogLocale,
+    ogLocaleAlternates,
+    ogImage,
+    ogImageAlt,
+    alternates,
+    jsonLd
+  };
 }
 
 function escapeHtml(value: string): string {
@@ -238,7 +292,22 @@ function serializeJsonLd(blocks: Record<string, unknown>[]): string {
   return JSON.stringify(payload).replace(/<\/script/gi, "<\\/script");
 }
 
-export function renderSeoHeadTags(meta: SeoMeta): string {
+export function normalizeAdsenseClient(raw?: string): string {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "";
+  if (/^ca-pub-\d{10,20}$/.test(cleaned)) return cleaned;
+  if (/^pub-\d{10,20}$/.test(cleaned)) return `ca-${cleaned}`;
+  return "";
+}
+
+export function generateAdsTxt(rawAdsenseClient?: string): string | null {
+  const client = normalizeAdsenseClient(rawAdsenseClient);
+  if (!client) return null;
+  const pubId = client.replace(/^ca-/, "");
+  return `google.com, ${pubId}, DIRECT, f08c47fec0942fa0\n`;
+}
+
+export function renderSeoHeadTags(meta: SeoMeta, rawAdsenseClient?: string): string {
   const lines: string[] = [
     `<title>${escapeHtml(meta.title)}</title>`,
     `<meta name="description" content="${escapeHtml(meta.description)}" />`
@@ -256,16 +325,30 @@ export function renderSeoHeadTags(meta: SeoMeta): string {
     `<meta property="og:type" content="website" />`,
     `<meta property="og:site_name" content="MediaKit" />`,
     `<meta property="og:locale" content="${escapeHtml(meta.ogLocale)}" />`,
+    ...meta.ogLocaleAlternates.map(
+      (loc) => `<meta property="og:locale:alternate" content="${escapeHtml(loc)}" />`
+    ),
     `<meta property="og:title" content="${escapeHtml(meta.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(meta.description)}" />`,
     `<meta property="og:url" content="${escapeHtml(meta.canonical)}" />`,
-    `<meta name="twitter:card" content="summary" />`,
+    `<meta property="og:image" content="${escapeHtml(meta.ogImage)}" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
+    `<meta property="og:image:alt" content="${escapeHtml(meta.ogImageAlt)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(meta.title)}" />`,
-    `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`
+    `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
+    `<meta name="twitter:image" content="${escapeHtml(meta.ogImage)}" />`
   );
   if (meta.jsonLd.length > 0) {
     lines.push(
       `<script id="mediakit-jsonld" type="application/ld+json">${serializeJsonLd(meta.jsonLd)}</script>`
+    );
+  }
+  const adsClient = normalizeAdsenseClient(rawAdsenseClient);
+  if (adsClient) {
+    lines.push(
+      `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${escapeHtml(adsClient)}" crossorigin="anonymous"></script>`
     );
   }
   return lines.join("\n    ");
@@ -296,8 +379,12 @@ export function applySeoMetaToDocument(meta: SeoMeta): void {
   upsertMeta("property", "og:title", meta.title);
   upsertMeta("property", "og:description", meta.description);
   upsertMeta("property", "og:url", meta.canonical);
+  upsertMeta("property", "og:image", meta.ogImage);
+  upsertMeta("property", "og:image:alt", meta.ogImageAlt);
+  upsertMeta("name", "twitter:card", "summary_large_image");
   upsertMeta("name", "twitter:title", meta.title);
   upsertMeta("name", "twitter:description", meta.description);
+  upsertMeta("name", "twitter:image", meta.ogImage);
 
   let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (!canonical) {
