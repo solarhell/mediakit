@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { mediaClient } from "./client";
 import { trackEvent, trackPageView } from "./analytics";
+import { detectAdBlock, isAdblockGateEnabled } from "./adblock";
 import { AdSlot } from "./components/AdSlot";
 import { LegalView } from "./LegalPages";
 import {
@@ -113,6 +114,10 @@ export function App({ initialPath }: AppProps) {
   const [historyQuery, setHistoryQuery] = useState("");
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [adblockModalOpen, setAdblockModalOpen] = useState(false);
+  const [adblockChecking, setAdblockChecking] = useState(false);
+  const [adblockStillBlocked, setAdblockStillBlocked] = useState(false);
+  const [pendingParseInput, setPendingParseInput] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const loadedShortIdRef = useRef<string | null>(null);
 
@@ -279,9 +284,21 @@ export function App({ initialPath }: AppProps) {
     }
   }
 
-  async function runParse(raw: string) {
+  async function runParse(raw: string, skipAdblockCheck = false) {
     const trimmed = raw.trim();
     if (!trimmed) return;
+
+    if (!skipAdblockCheck && isAdblockGateEnabled()) {
+      const check = await detectAdBlock();
+      if (check.blocked) {
+        setPendingParseInput(trimmed);
+        setAdblockStillBlocked(false);
+        setAdblockModalOpen(true);
+        trackEvent("adblock_blocked", { reason: check.reason });
+        return;
+      }
+    }
+
     setLoading(true);
     setError(null);
     setShowPreview(false);
@@ -339,6 +356,27 @@ export function App({ initialPath }: AppProps) {
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     void runParse(input);
+  }
+
+  async function recheckAdBlockAndContinue() {
+    setAdblockChecking(true);
+    try {
+      const check = await detectAdBlock();
+      if (check.blocked) {
+        setAdblockStillBlocked(true);
+        return;
+      }
+      setAdblockModalOpen(false);
+      setAdblockStillBlocked(false);
+      trackEvent("adblock_recovered", {});
+      const target = pendingParseInput || input;
+      setPendingParseInput(null);
+      if (target.trim()) {
+        void runParse(target, true);
+      }
+    } finally {
+      setAdblockChecking(false);
+    }
   }
 
   async function onPaste() {
@@ -1003,6 +1041,50 @@ export function App({ initialPath }: AppProps) {
           </a>
         </div>
       </footer>
+
+      {adblockModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adblock-modal-title"
+        >
+          <div className="modal-card">
+            <div className="modal-icon" aria-hidden="true">
+              !
+            </div>
+            <h2 id="adblock-modal-title">{t("common.adblockTitle")}</h2>
+            <p className="modal-desc">{t("common.adblockDesc")}</p>
+            <p className="modal-hint">{t("common.adblockHint")}</p>
+            {adblockStillBlocked && (
+              <div className="modal-warn" role="alert">
+                {t("common.adblockStillBlocked")}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="primary-btn modal-primary"
+                disabled={adblockChecking}
+                onClick={() => void recheckAdBlockAndContinue()}
+              >
+                {adblockChecking ? t("common.adblockChecking") : t("common.adblockRetry")}
+              </button>
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => {
+                  setAdblockModalOpen(false);
+                  setAdblockStillBlocked(false);
+                  setPendingParseInput(null);
+                }}
+              >
+                {t("common.adblockCancel")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
