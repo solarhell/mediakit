@@ -31,6 +31,8 @@ type ParseEvent struct {
 	Platform      string
 	NormalizedURL string
 	ResolvedBy    string
+	RequestID     string
+	TraceID       string
 	CacheHit      bool
 	Success       bool
 	ErrorCode     string
@@ -82,6 +84,8 @@ CREATE TABLE IF NOT EXISTS parse_events (
 	platform       TEXT NOT NULL,
 	normalized_url TEXT NOT NULL,
 	resolved_by    TEXT NOT NULL DEFAULT '',
+	request_id     TEXT NOT NULL DEFAULT '',
+	trace_id       TEXT NOT NULL DEFAULT '',
 	cache_hit      INTEGER NOT NULL DEFAULT 0,
 	success        INTEGER NOT NULL DEFAULT 0,
 	error_code     TEXT NOT NULL DEFAULT '',
@@ -120,6 +124,10 @@ func Open(dbPath string, logger *slog.Logger) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	// Idempotent column migrations for existing production SQLite databases.
+	_, _ = db.Exec(`ALTER TABLE parse_events ADD COLUMN request_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE parse_events ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_parse_events_trace_id ON parse_events(trace_id)`)
 
 	s := &Store{
 		db:     db,
@@ -191,9 +199,9 @@ func (s *Store) applyJob(job writeJob) error {
 	}
 	_, err = tx.Exec(`
 		INSERT INTO parse_events (
-			platform, normalized_url, resolved_by, cache_hit, success, error_code, latency_ms, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, job.event.Platform, job.event.NormalizedURL, job.event.ResolvedBy, cacheHitInt, successInt, job.event.ErrorCode, job.event.LatencyMs, ts)
+			platform, normalized_url, resolved_by, request_id, trace_id, cache_hit, success, error_code, latency_ms, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, job.event.Platform, job.event.NormalizedURL, job.event.ResolvedBy, job.event.RequestID, job.event.TraceID, cacheHitInt, successInt, job.event.ErrorCode, job.event.LatencyMs, ts)
 	if err != nil {
 		return err
 	}

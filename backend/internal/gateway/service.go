@@ -18,6 +18,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/platform"
 	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
+	"github.com/solarhell/mediakit/backend/internal/traceid"
 )
 
 // RegionalNode binds a NodeServiceClient to a named region (e.g., "cn-residential", "overseas").
@@ -122,7 +123,7 @@ func (s *Service) Parse(
 		} else if errors.Is(nativeErr, parsers.ErrNotFound) {
 			return cachedResult{}, 0, connect.NewError(connect.CodeNotFound, nativeErr)
 		} else if !errors.Is(nativeErr, parsers.ErrNoNativeParser) {
-			s.logger.Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", nativeErr)
+			traceid.Logger(fnCtx, s.logger).Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", nativeErr)
 
 			// 1.5 Try JS rendering fallback via Cloudflare Kitesurf / self-hosted Kitesurf.
 			if renderedMedia, renderedBy, renderErr := s.parseRenderedWithFallback(fnCtx, spec, extractedURL); renderErr == nil {
@@ -137,6 +138,7 @@ func (s *Service) Parse(
 		}
 		return cachedResult{dlp: dlpResp, resolvedBy: resolvedBy}, ttl, nil
 	})
+	tInfo := traceid.FromContext(ctx)
 	if err != nil {
 		errCode := "error"
 		var cerr *connect.Error
@@ -146,6 +148,8 @@ func (s *Service) Parse(
 		s.cfg.Store.RecordParse(nil, store.ParseEvent{
 			Platform:      spec.ID,
 			NormalizedURL: extractedURL,
+			RequestID:     tInfo.RequestID,
+			TraceID:       tInfo.TraceID,
 			CacheHit:      hit,
 			Success:       false,
 			ErrorCode:     errCode,
@@ -158,10 +162,10 @@ func (s *Service) Parse(
 	var resp *connect.Response[mediakitv1.ParseResponse]
 	var rawCover string
 	if res.native != nil {
-		resp = s.buildNativeResponse(res.native, res.resolvedBy)
+		resp = s.buildNativeResponse(ctx, res.native, res.resolvedBy)
 		rawCover = res.native.CoverURL
 	} else {
-		resp = s.buildDlpResponse(spec, extractedURL, res.dlp, res.resolvedBy)
+		resp = s.buildDlpResponse(ctx, spec, extractedURL, res.dlp, res.resolvedBy)
 		rawCover = res.dlp.GetThumbnailUrl()
 	}
 
@@ -178,10 +182,21 @@ func (s *Service) Parse(
 		Platform:      msg.GetPlatform(),
 		NormalizedURL: msg.GetNormalizedUrl(),
 		ResolvedBy:    res.resolvedBy,
+		RequestID:     tInfo.RequestID,
+		TraceID:       tInfo.TraceID,
 		CacheHit:      hit,
 		Success:       true,
 		LatencyMs:     time.Since(started).Milliseconds(),
 	})
+
+	traceid.Logger(ctx, s.logger).Info("parse resolved",
+		"platform", msg.GetPlatform(),
+		"resolved_by", res.resolvedBy,
+		"cache_hit", hit,
+		"assets", len(msg.GetAssets()),
+		"pages", len(msg.GetPages()),
+		"latency_ms", time.Since(started).Milliseconds(),
+	)
 
 	if hit {
 		resp.Header().Set("X-Mediakit-Cache", "HIT")
@@ -194,6 +209,7 @@ func (s *Service) Parse(
 }
 
 func (s *Service) buildDlpResponse(
+	ctx context.Context,
 	spec platform.Spec,
 	extractedURL string,
 	dlpResp *mediakitv1.ExtractDlpResponse,
@@ -203,18 +219,20 @@ func (s *Service) buildDlpResponse(
 	if title == "" {
 		title = spec.DisplayName + " media"
 	}
+	tid := traceid.FromContext(ctx).TraceID
 
 	coverURL := dlpResp.GetThumbnailUrl()
 	if coverURL != "" && s.cfg.Signer != nil && s.cfg.ProxyBaseURL != "" {
 		if signedCover, err := s.cfg.Signer.BuildProxyURL(s.cfg.ProxyBaseURL, token.Payload{
-			URL:  coverURL,
-			Kind: token.KindImage,
+			URL:     coverURL,
+			Kind:    token.KindImage,
+			TraceID: tid,
 		}); err == nil {
 			coverURL = signedCover
 		}
 	}
 
-	assets := s.buildAssets(spec, title, dlpResp.GetFormats())
+	assets := s.buildAssets(ctx, spec, title, dlpResp.GetFormats())
 	kind := mediakitv1.MediaKind_MEDIA_KIND_VIDEO
 	if len(assets) > 0 && strings.HasPrefix(assets[0].GetMimeType(), "audio/") {
 		kind = mediakitv1.MediaKind_MEDIA_KIND_AUDIO
@@ -378,7 +396,7 @@ func (s *Service) parseNativeWithFallback(
 		if !c.isLocal {
 			s.breaker.RecordFailure(breakerKey)
 		}
-		s.logger.Warn("native parse on node failed", "node", c.name, "region", c.region, "platform", spec.ID, "error", err)
+		traceid.Logger(ctx, s.logger).Warn("native parse on node failed", "node", c.name, "region", c.region, "platform", spec.ID, "error", err)
 		lastErr = err
 	}
 
@@ -388,13 +406,15 @@ func (s *Service) parseNativeWithFallback(
 	return nil, "", lastErr
 }
 
-func (s *Service) buildNativeResponse(media *parsers.ParsedMedia, resolvedBy string) *connect.Response[mediakitv1.ParseResponse] {
+func (s *Service) buildNativeResponse(ctx context.Context, media *parsers.ParsedMedia, resolvedBy string) *connect.Response[mediakitv1.ParseResponse] {
+	tid := traceid.FromContext(ctx).TraceID
 	coverURL := media.CoverURL
 	if coverURL != "" && s.cfg.Signer != nil && s.cfg.ProxyBaseURL != "" {
 		if signed, err := s.cfg.Signer.BuildProxyURL(s.cfg.ProxyBaseURL, token.Payload{
 			URL:     coverURL,
 			Headers: media.CoverHeaders,
 			Kind:    token.KindImage,
+			TraceID: tid,
 		}); err == nil {
 			coverURL = signed
 		}
@@ -421,6 +441,7 @@ func (s *Service) buildNativeResponse(media *parsers.ParsedMedia, resolvedBy str
 				Headers:  a.Headers,
 				Filename: filename,
 				Kind:     kind,
+				TraceID:  tid,
 			}); err == nil {
 				proxyURL = signed
 			}
@@ -616,7 +637,7 @@ func (s *Service) extractWithFallback(
 		if !c.isLocal {
 			s.breaker.RecordFailure(breakerKey)
 		}
-		s.logger.Warn("node extract failed", "node", c.name, "region", c.region, "error", err)
+		traceid.Logger(ctx, s.logger).Warn("node extract failed", "node", c.name, "region", c.region, "error", err)
 		lastErr = err
 	}
 
@@ -633,7 +654,8 @@ func (s *Service) isNodeHealthy(name string) bool {
 	return s.cfg.HealthChecker.IsHealthy(name)
 }
 
-func (s *Service) buildAssets(spec platform.Spec, title string, formats []*mediakitv1.DlpFormat) []*mediakitv1.MediaAsset {
+func (s *Service) buildAssets(ctx context.Context, spec platform.Spec, title string, formats []*mediakitv1.DlpFormat) []*mediakitv1.MediaAsset {
+	tid := traceid.FromContext(ctx).TraceID
 	// Prefer combined video+audio MP4 streams first (avoids HLS segment fan-out on CF Free),
 	// then higher resolution, then audio-only tracks.
 	sorted := make([]*mediakitv1.DlpFormat, len(formats))
@@ -666,6 +688,7 @@ func (s *Service) buildAssets(spec platform.Spec, title string, formats []*media
 				Headers:  f.GetHttpHeaders(),
 				Filename: filename,
 				Kind:     kind,
+				TraceID:  tid,
 			}); err == nil {
 				proxyURL = signed
 			}

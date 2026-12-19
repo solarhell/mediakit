@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
+import { ConnectError } from "@connectrpc/connect";
 import { mediaClient } from "./client";
 import { trackEvent } from "./analytics";
 import { LegalView, type LegalPage } from "./LegalPages";
@@ -221,7 +222,13 @@ export function App() {
         // ignore storage quota errors
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      let msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof ConnectError) {
+        const reqId = err.metadata.get("x-request-id") || err.metadata.get("x-trace-id");
+        if (reqId) {
+          msg = `${msg} (Ref: ${reqId})`;
+        }
+      }
       setError(msg);
       trackEvent("parse_error", { message: msg.slice(0, 80) });
       setResult(null);

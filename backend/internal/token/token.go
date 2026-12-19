@@ -33,6 +33,7 @@ type Payload struct {
 	Filename string            `json:"f,omitempty"`
 	Kind     string            `json:"k"`
 	Exp      int64             `json:"exp"`
+	TraceID  string            `json:"tid,omitempty"`
 }
 
 // Signer encrypts and decrypts stateless capability tokens using AES-256-GCM.

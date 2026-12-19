@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/internal/browserhttp"
+	"github.com/solarhell/mediakit/backend/internal/traceid"
 )
 
 const (
@@ -300,7 +301,7 @@ func (s *Service) RenderPage(
 				RenderedBy: "kitesurf:cf",
 			}), nil
 		}
-		s.logger.Warn("cloudflare kitesurf render failed, checking self-hosted fallback", "error", err)
+		traceid.Logger(ctx, s.logger).Warn("cloudflare kitesurf render failed, checking self-hosted fallback", "error", err)
 	}
 
 	// 2. Fallback to self-hosted open-source Kitesurf (e.g. on lab 9950X LXC).

@@ -5,4 +5,12 @@ compatibility_date = "2026-03-31"
 [build]
 command = "cargo install -q worker-build && worker-build --release"
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+
 # Set PROXY_SECRET via `wrangler secret put PROXY_SECRET` (or .dev.vars locally).

@@ -9,42 +9,137 @@ const DEFAULT_BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let started_ms = Date::now().as_millis();
     let url = req.url()?;
-    let path = url.path();
+    let path = url.path().to_string();
+    let cf_ray = req
+        .headers()
+        .get("cf-ray")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let req_id = req
+        .headers()
+        .get("x-request-id")
+        .ok()
+        .flatten()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| {
+            if cf_ray.is_empty() {
+                "cf-proxy".to_string()
+            } else {
+                format!("cf-{cf_ray}")
+            }
+        });
+    let mut trace_id = extract_incoming_trace_id(&req);
 
     if path == "/healthz" {
-        return Response::ok(r#"{"ok":true}"#);
+        return Ok(with_trace_headers(
+            Response::ok(r#"{"ok":true}"#)?,
+            &req_id,
+            &trace_id,
+        ));
     }
 
     if req.method() == Method::Options {
-        return Ok(with_cors(Response::empty()?.with_status(204)));
+        return Ok(with_trace_headers(
+            with_cors(Response::empty()?.with_status(204)),
+            &req_id,
+            &trace_id,
+        ));
     }
 
     if req.method() != Method::Get && req.method() != Method::Head {
-        return Response::error("Method Not Allowed", 405);
+        return Ok(with_trace_headers(
+            Response::error("Method Not Allowed", 405)?,
+            &req_id,
+            &trace_id,
+        ));
     }
 
     let secret = match env.secret("PROXY_SECRET").or_else(|_| env.var("PROXY_SECRET")) {
         Ok(val) => val.to_string(),
-        Err(_) => return Response::error("PROXY_SECRET not configured", 503),
+        Err(_) => {
+            return Ok(with_trace_headers(
+                Response::error("PROXY_SECRET not configured", 503)?,
+                &req_id,
+                &trace_id,
+            ));
+        }
     };
 
-    let tok = match url.query_pairs().find(|(k, _)| k == "t").map(|(_, v)| v.into_owned()) {
+    let tok = match url
+        .query_pairs()
+        .find(|(k, _)| k == "t")
+        .map(|(_, v)| v.into_owned())
+    {
         Some(t) if !t.is_empty() => t,
-        _ => return Response::error("missing token parameter", 400),
+        _ => {
+            return Ok(with_trace_headers(
+                Response::error("missing token parameter", 400)?,
+                &req_id,
+                &trace_id,
+            ));
+        }
     };
 
     let now_unix = (Date::now().as_millis() / 1000) as i64;
     let payload = match open_token(&secret, &tok, now_unix) {
         Ok(p) => p,
-        Err(msg) => return Response::error(msg, 403),
+        Err(msg) => {
+            log_proxy_event(&path, &req_id, &trace_id, "", 403, started_ms, &cf_ray, Some(&msg));
+            return Ok(with_trace_headers(
+                Response::error(msg, 403)?,
+                &req_id,
+                &trace_id,
+            ));
+        }
     };
 
-    match path {
+    if !payload.tid.is_empty() {
+        trace_id = payload.tid.clone();
+    }
+    let upstream_host = Url::parse(&payload.u)
+        .ok()
+        .and_then(|u| u.host_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+
+    let result = match path.as_str() {
         "/stream" => proxy_binary(&req, &payload, false).await,
         "/img" => proxy_binary(&req, &payload, true).await,
         "/hls" => proxy_hls(&url, &secret, &payload).await,
         _ => Response::error("Not Found", 404),
+    };
+
+    match result {
+        Ok(resp) => {
+            let status = resp.status_code();
+            log_proxy_event(
+                &path,
+                &req_id,
+                &trace_id,
+                &upstream_host,
+                status,
+                started_ms,
+                &cf_ray,
+                None,
+            );
+            Ok(with_trace_headers(resp, &req_id, &trace_id))
+        }
+        Err(err) => {
+            let err_str = err.to_string();
+            log_proxy_event(
+                &path,
+                &req_id,
+                &trace_id,
+                &upstream_host,
+                502,
+                started_ms,
+                &cf_ray,
+                Some(&err_str),
+            );
+            Err(err)
+        }
     }
 }
 
@@ -136,6 +231,7 @@ async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Re
             f: String::new(),
             k: child_kind.to_string(),
             exp: payload.exp,
+            tid: payload.tid.clone(),
         };
         // Deterministic unique nonce per segment within the playlist expiry window.
         let nonce_hash = Sha256::digest(format!("{}:{}:{}", payload.exp, idx, resolved));
@@ -180,8 +276,65 @@ fn with_cors(mut resp: Response) -> Response {
     let _ = resp
         .headers_mut()
         .set("access-control-allow-methods", "GET, HEAD, OPTIONS");
-    let _ = resp.headers_mut().set("access-control-allow-headers", "Range");
+    let _ = resp
+        .headers_mut()
+        .set("access-control-allow-headers", "Range, X-Request-ID, traceparent");
+    let _ = resp
+        .headers_mut()
+        .set("access-control-expose-headers", "X-Request-ID, X-Trace-ID");
     resp
+}
+
+fn with_trace_headers(mut resp: Response, req_id: &str, trace_id: &str) -> Response {
+    if !req_id.is_empty() {
+        let _ = resp.headers_mut().set("x-request-id", req_id);
+    }
+    if !trace_id.is_empty() {
+        let _ = resp.headers_mut().set("x-trace-id", trace_id);
+    }
+    resp
+}
+
+fn extract_incoming_trace_id(req: &Request) -> String {
+    if let Ok(Some(tp)) = req.headers().get("traceparent") {
+        let parts: Vec<&str> = tp.trim().split('-').collect();
+        if parts.len() == 4 && parts[1].len() == 32 {
+            return parts[1].to_ascii_lowercase();
+        }
+    }
+    if let Ok(Some(tid)) = req.headers().get("x-trace-id") {
+        let trimmed = tid.trim();
+        if trimmed.len() == 32 {
+            return trimmed.to_ascii_lowercase();
+        }
+    }
+    String::new()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn log_proxy_event(
+    route: &str,
+    request_id: &str,
+    trace_id: &str,
+    upstream_host: &str,
+    status: u16,
+    started_ms: u64,
+    cf_ray: &str,
+    error: Option<&str>,
+) {
+    let duration_ms = Date::now().as_millis().saturating_sub(started_ms);
+    let record = serde_json::json!({
+        "msg": "proxy_request",
+        "route": route,
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "upstream_host": upstream_host,
+        "status": status,
+        "duration_ms": duration_ms,
+        "cf_ray": cf_ray,
+        "error": error.unwrap_or(""),
+    });
+    console_log!("{}", record);
 }
 
 fn percent_encode_filename(input: &str) -> String {

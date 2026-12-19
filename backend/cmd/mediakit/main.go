@@ -25,6 +25,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/node"
 	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
+	"github.com/solarhell/mediakit/backend/internal/traceid"
 )
 
 // Overridden at build time via -ldflags "-X main.version=vX.Y.Z".
@@ -108,7 +109,10 @@ func main() {
 		nodeSecret := os.Getenv("MEDIAKIT_NODE_TOKEN")
 		path, handler := mediakitv1connect.NewNodeServiceHandler(
 			localNode,
-			connect.WithInterceptors(auth.NewBearerInterceptor(nodeSecret)),
+			connect.WithInterceptors(
+				traceid.NewServerInterceptor(logger, *nodeID, *region),
+				auth.NewBearerInterceptor(nodeSecret),
+			),
 		)
 		mux.Handle(path, handler)
 		logger.Info("registered NodeService", "path", path, "node_id", *nodeID, "region", *region)
@@ -159,7 +163,10 @@ func main() {
 			Signer:        signer,
 			Logger:        logger,
 		})
-		path, handler := mediakitv1connect.NewMediaServiceHandler(gw)
+		path, handler := mediakitv1connect.NewMediaServiceHandler(
+			gw,
+			connect.WithInterceptors(traceid.NewServerInterceptor(logger, *nodeID, *region)),
+		)
 		mux.Handle(path, handler)
 		logger.Info("registered MediaService", "path", path, "remote_nodes", len(remoteNodes))
 	}
@@ -276,7 +283,11 @@ func loadRemoteNodes(raw string, logger *slog.Logger) ([]gateway.RegionalNode, [
 		if sp.URL == "" {
 			continue
 		}
-		client := mediakitv1connect.NewNodeServiceClient(httpClient, sp.URL)
+		client := mediakitv1connect.NewNodeServiceClient(
+			httpClient,
+			sp.URL,
+			connect.WithInterceptors(traceid.NewClientInterceptor()),
+		)
 		nodes = append(nodes, gateway.RegionalNode{
 			Name:   sp.Name,
 			Region: sp.Region,
@@ -298,8 +309,8 @@ func withCORS(next http.Handler, origin string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Authorization")
-		w.Header().Set("Access-Control-Expose-Headers", "Connect-Protocol-Version")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Authorization, X-Request-ID, traceparent")
+		w.Header().Set("Access-Control-Expose-Headers", "Connect-Protocol-Version, X-Request-ID, X-Trace-ID")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

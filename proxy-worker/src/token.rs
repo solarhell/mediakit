@@ -23,6 +23,8 @@ pub struct TokenPayload {
     pub f: String,
     pub k: String,
     pub exp: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tid: String,
 }
 
 fn derive_cipher(secret: &str) -> Result<Aes256Gcm, String> {
@@ -161,6 +163,7 @@ mod tests {
             f: "demo.mp4".to_string(),
             k: "stream".to_string(),
             exp: 1_800_000_000,
+            tid: "4bf92f3577b34da6a3ce929d0e0e4736".to_string(),
         };
 
         let tok = seal_token_with_nonce(secret, &payload, [7u8; NONCE_LEN]).unwrap();
