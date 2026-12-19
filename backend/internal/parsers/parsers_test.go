@@ -174,3 +174,40 @@ func TestParseX(t *testing.T) {
 		t.Fatalf("unexpected x result: %+v", got)
 	}
 }
+
+func TestParseWechatArticle(t *testing.T) {
+	articleHTML := `<html><head><meta property="og:title" content="测试公众号文章"/><meta name="author" content="作者A"/><meta property="og:image" content="http://mmbiz.qpic.cn/cover/0"/></head><body><img data-src="https://mmbiz.qpic.cn/mmbiz_png/abc/640?wx_fmt=png"/><img data-src="https://mmbiz.qpic.cn/mmbiz_jpg/def/640?wx_fmt=jpeg"/></body></html>`
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{StatusCode: 200, FinalURL: req.URL, Body: []byte(articleHTML)}, nil
+	}}
+
+	got, err := Parse(context.Background(), "wechat", "https://mp.weixin.qq.com/s/demo", fetcher)
+	if err != nil {
+		t.Fatalf("Parse wechat failed: %v", err)
+	}
+	if got.Title != "测试公众号文章" || got.Author != "作者A" || len(got.Assets) != 2 {
+		t.Fatalf("unexpected wechat result: %+v", got)
+	}
+}
+
+func TestParseWeiboVideo(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		if strings.Contains(req.URL, "m.weibo.cn/statuses/show") {
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body: []byte(`{"ok":1,"data":{"id":"5001","raw_text":"微博测试视频","user":{"screen_name":"大V"},"page_info":{"page_pic":{"url":"http://wx1.sinaimg.cn/c.jpg"},"media_info":{"stream_url_hd":"http://f.video.weibocdn.com/hd.mp4","duration":18.5}}}}`),
+			}, nil
+		}
+		t.Fatalf("unexpected weibo url: %s", req.URL)
+		return nil, nil
+	}}
+
+	got, err := Parse(context.Background(), "weibo", "https://m.weibo.cn/detail/5001", fetcher)
+	if err != nil {
+		t.Fatalf("Parse weibo failed: %v", err)
+	}
+	if got.Platform != "weibo" || got.Title != "微博测试视频" || len(got.Assets) != 1 || got.Assets[0].DirectURL != "https://f.video.weibocdn.com/hd.mp4" {
+		t.Fatalf("unexpected weibo result: %+v", got)
+	}
+}

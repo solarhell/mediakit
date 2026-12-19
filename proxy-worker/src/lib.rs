@@ -5,6 +5,8 @@ use token::{open_token, seal_token_with_nonce, validate_public_url, TokenPayload
 use url::Url;
 use worker::*;
 
+const DEFAULT_BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
@@ -88,8 +90,15 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
 
 async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Result<Response> {
     let headers = Headers::new();
+    let mut has_ua = false;
     for (k, v) in &payload.h {
+        if k.eq_ignore_ascii_case("user-agent") {
+            has_ua = true;
+        }
         headers.set(k, v)?;
+    }
+    if !has_ua {
+        headers.set("user-agent", DEFAULT_BROWSER_UA)?;
     }
     let mut init = RequestInit::new();
     init.with_method(Method::Get);
@@ -150,8 +159,15 @@ async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Re
 
 fn build_upstream_headers(req: &Request, payload: &TokenPayload) -> Result<Headers> {
     let headers = Headers::new();
+    let mut has_ua = false;
     for (k, v) in &payload.h {
+        if k.eq_ignore_ascii_case("user-agent") {
+            has_ua = true;
+        }
         headers.set(k, v)?;
+    }
+    if !has_ua {
+        headers.set("user-agent", DEFAULT_BROWSER_UA)?;
     }
     if let Ok(Some(range)) = req.headers().get("range") {
         headers.set("range", &range)?;

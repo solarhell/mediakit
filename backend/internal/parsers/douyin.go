@@ -102,7 +102,7 @@ func parseDouyin(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMe
 				MimeType:    "video/mp4",
 				Extension:   "mp4",
 				DirectURL:   playURL,
-				PreferProxy: false,
+				PreferProxy: true,
 			}},
 		}, nil
 	}
@@ -253,7 +253,7 @@ func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, error) {
 				MimeType:    "video/mp4",
 				Extension:   "mp4",
 				DirectURL:   videoURL,
-				PreferProxy: false,
+				PreferProxy: true,
 			})
 		}
 	}
@@ -265,7 +265,7 @@ func parseDouyinRouterData(awemeID, html string) (*ParsedMedia, error) {
 			MimeType:    "audio/mpeg",
 			Extension:   "mp3",
 			DirectURL:   item.Music.PlayURL.URLList[0],
-			PreferProxy: false,
+			PreferProxy: true,
 		})
 	}
 

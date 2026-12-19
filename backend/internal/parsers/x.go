@@ -108,7 +108,7 @@ func parseX(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMedia, 
 			MimeType:    "video/mp4",
 			Extension:   "mp4",
 			DirectURL:   v.URL,
-			PreferProxy: false,
+			PreferProxy: true,
 		})
 	}
 

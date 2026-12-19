@@ -16,8 +16,9 @@ import (
 var (
 	bvidRe = regexp.MustCompile(`BV[0-9A-Za-z]{10}`)
 	biliHeaders = map[string]string{
-		"Referer": "https://www.bilibili.com/",
-		"Origin":  "https://www.bilibili.com",
+		"Referer":    "https://www.bilibili.com/",
+		"Origin":     "https://www.bilibili.com",
+		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
 	}
 )
 
@@ -200,6 +201,38 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 				Headers:     biliHeaders,
 				PreferProxy: true,
 			})
+		}
+	}
+
+	// Supplement a standalone M4A audio track via DASH when progressive MP4 succeeded.
+	if len(assets) > 0 && play.Data.Dash == nil {
+		dashEndpoint := fmt.Sprintf(
+			"https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%d&qn=80&fnval=16&fourk=1",
+			url.QueryEscape(bvid), cid,
+		)
+		if dashResp, err := fetcher.Fetch(ctx, FetchRequest{
+			URL:             dashEndpoint,
+			Headers:         biliHeaders,
+			FollowRedirects: true,
+			TLSProfile:      "chrome",
+		}); err == nil && dashResp.StatusCode == 200 {
+			var dashPlay biliPlayURLResp
+			if json.Unmarshal(dashResp.Body, &dashPlay) == nil && dashPlay.Code == 0 && dashPlay.Data.Dash != nil {
+				for _, a := range dashPlay.Data.Dash.Audio {
+					if a.BaseURL != "" {
+						assets = append(assets, ParsedAsset{
+							ID:          "dash-a-0",
+							Label:       "纯音频 (m4a)",
+							MimeType:    "audio/mp4",
+							Extension:   "m4a",
+							DirectURL:   a.BaseURL,
+							Headers:     biliHeaders,
+							PreferProxy: true,
+						})
+						break
+					}
+				}
+			}
 		}
 	}
 

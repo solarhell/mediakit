@@ -73,6 +73,10 @@ func Parse(ctx context.Context, platformID, rawURL string, fetcher Fetcher) (*Pa
 		return parseXiaohongshu(ctx, rawURL, fetcher)
 	case "x":
 		return parseX(ctx, rawURL, fetcher)
+	case "wechat":
+		return parseWechat(ctx, rawURL, fetcher)
+	case "weibo":
+		return parseWeibo(ctx, rawURL, fetcher)
 	default:
 		return nil, ErrNoNativeParser
 	}
