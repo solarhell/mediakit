@@ -70,7 +70,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 
     let tok = match url
         .query_pairs()
-        .find(|(k, _)| k == "t")
+        .find(|(k, _)| k == "token")
         .map(|(_, v)| v.into_owned())
     {
         Some(t) if !t.is_empty() => t,
@@ -96,10 +96,10 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         }
     };
 
-    if !payload.tid.is_empty() {
-        trace_id = payload.tid.clone();
+    if !payload.trace_id.is_empty() {
+        trace_id = payload.trace_id.clone();
     }
-    let upstream_host = Url::parse(&payload.u)
+    let upstream_host = Url::parse(&payload.url)
         .ok()
         .and_then(|u| u.host_str().map(|s| s.to_string()))
         .unwrap_or_default();
@@ -149,7 +149,7 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
     init.with_method(req.method());
     init.with_headers(headers);
 
-    let upstream_req = Request::new_with_init(&payload.u, &init)?;
+    let upstream_req = Request::new_with_init(&payload.url, &init)?;
     let upstream_resp = Fetch::Request(upstream_req).send().await?;
 
     let resp_headers = Headers::new();
@@ -170,8 +170,8 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
         resp_headers.set("cache-control", "public, max-age=86400")?;
     } else {
         resp_headers.set("cache-control", "private, max-age=300")?;
-        if !payload.f.is_empty() {
-            let encoded = percent_encode_filename(&payload.f);
+        if !payload.filename.is_empty() {
+            let encoded = percent_encode_filename(&payload.filename);
             resp_headers.set(
                 "content-disposition",
                 &format!("attachment; filename*=UTF-8''{encoded}"),
@@ -186,7 +186,7 @@ async fn proxy_binary(req: &Request, payload: &TokenPayload, is_image: bool) -> 
 async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Result<Response> {
     let headers = Headers::new();
     let mut has_ua = false;
-    for (k, v) in &payload.h {
+    for (k, v) in &payload.headers {
         if k.eq_ignore_ascii_case("user-agent") {
             has_ua = true;
         }
@@ -199,11 +199,11 @@ async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Re
     init.with_method(Method::Get);
     init.with_headers(headers);
 
-    let upstream_req = Request::new_with_init(&payload.u, &init)?;
+    let upstream_req = Request::new_with_init(&payload.url, &init)?;
     let mut upstream_resp = Fetch::Request(upstream_req).send().await?;
     let body = upstream_resp.text().await?;
 
-    let base_upstream = Url::parse(&payload.u).map_err(|e| Error::RustError(e.to_string()))?;
+    let base_upstream = Url::parse(&payload.url).map_err(|e| Error::RustError(e.to_string()))?;
     let origin = worker_url.origin().ascii_serialization();
 
     let mut rewritten = String::with_capacity(body.len() * 2);
@@ -225,21 +225,21 @@ async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Re
         let is_playlist = resolved.path().to_ascii_lowercase().ends_with(".m3u8");
         let child_kind = if is_playlist { "hls" } else { "stream" };
         let child_payload = TokenPayload {
-            v: TOKEN_VERSION,
-            u: resolved.to_string(),
-            h: payload.h.clone(),
-            f: String::new(),
-            k: child_kind.to_string(),
-            exp: payload.exp,
-            tid: payload.tid.clone(),
+            version: TOKEN_VERSION,
+            url: resolved.to_string(),
+            headers: payload.headers.clone(),
+            filename: String::new(),
+            kind: child_kind.to_string(),
+            expires_at: payload.expires_at,
+            trace_id: payload.trace_id.clone(),
         };
         // Deterministic unique nonce per segment within the playlist expiry window.
-        let nonce_hash = Sha256::digest(format!("{}:{}:{}", payload.exp, idx, resolved));
+        let nonce_hash = Sha256::digest(format!("{}:{}:{}", payload.expires_at, idx, resolved));
         let mut nonce = [0u8; 12];
         nonce.copy_from_slice(&nonce_hash[..12]);
 
         if let Ok(tok) = seal_token_with_nonce(secret, &child_payload, nonce) {
-            rewritten.push_str(&format!("{origin}/{child_kind}?t={tok}\n"));
+            rewritten.push_str(&format!("{origin}/{child_kind}?token={tok}\n"));
         } else {
             rewritten.push_str(line);
             rewritten.push('\n');
@@ -256,7 +256,7 @@ async fn proxy_hls(worker_url: &Url, secret: &str, payload: &TokenPayload) -> Re
 fn build_upstream_headers(req: &Request, payload: &TokenPayload) -> Result<Headers> {
     let headers = Headers::new();
     let mut has_ua = false;
-    for (k, v) in &payload.h {
+    for (k, v) in &payload.headers {
         if k.eq_ignore_ascii_case("user-agent") {
             has_ua = true;
         }

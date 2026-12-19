@@ -13,11 +13,12 @@ func TestSealAndOpenRoundTrip(t *testing.T) {
 
 	now := time.Unix(1797500000, 0)
 	want := Payload{
-		URL:      "https://example.com/video.mp4",
-		Headers:  map[string]string{"Referer": "https://www.bilibili.com/"},
-		Filename: "demo.mp4",
-		Kind:     KindStream,
-		Exp:      now.Add(time.Hour).Unix(),
+		URL:       "https://example.com/video.mp4",
+		Headers:   map[string]string{"Referer": "https://www.bilibili.com/"},
+		Filename:  "demo.mp4",
+		Kind:      KindStream,
+		ExpiresAt: now.Add(time.Hour).Unix(),
+		TraceID:   "4bf92f3577b34da6a3ce929d0e0e4736",
 	}
 
 	tok, err := signer.Seal(want)
@@ -29,7 +30,7 @@ func TestSealAndOpenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
-	if got.URL != want.URL || got.Filename != want.Filename || got.Kind != want.Kind {
+	if got.URL != want.URL || got.Filename != want.Filename || got.Kind != want.Kind || got.TraceID != want.TraceID {
 		t.Fatalf("payload mismatch: got %+v, want %+v", got, want)
 	}
 	if got.Headers["Referer"] != want.Headers["Referer"] {

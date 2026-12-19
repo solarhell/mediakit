@@ -15,16 +15,16 @@ const NONCE_LEN: usize = 12;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenPayload {
-    pub v: u8,
-    pub u: String,
+    pub version: u8,
+    pub url: String,
     #[serde(default)]
-    pub h: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
     #[serde(default)]
-    pub f: String,
-    pub k: String,
-    pub exp: i64,
+    pub filename: String,
+    pub kind: String,
+    pub expires_at: i64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub tid: String,
+    pub trace_id: String,
 }
 
 fn derive_cipher(secret: &str) -> Result<Aes256Gcm, String> {
@@ -58,13 +58,13 @@ pub fn open_token(secret: &str, token: &str, now_unix: i64) -> Result<TokenPaylo
 
     let payload: TokenPayload =
         serde_json::from_slice(&plaintext).map_err(|e| format!("invalid token json: {e}"))?;
-    if payload.v != TOKEN_VERSION {
-        return Err(format!("unsupported token version: {}", payload.v));
+    if payload.version != TOKEN_VERSION {
+        return Err(format!("unsupported token version: {}", payload.version));
     }
-    if payload.exp <= now_unix {
+    if payload.expires_at <= now_unix {
         return Err("token expired".to_string());
     }
-    validate_public_url(&payload.u)?;
+    validate_public_url(&payload.url)?;
     Ok(payload)
 }
 
@@ -157,13 +157,13 @@ mod tests {
         headers.insert("Referer".to_string(), "https://www.bilibili.com/".to_string());
 
         let payload = TokenPayload {
-            v: TOKEN_VERSION,
-            u: "https://cdn.example.com/video.mp4".to_string(),
-            h: headers,
-            f: "demo.mp4".to_string(),
-            k: "stream".to_string(),
-            exp: 1_800_000_000,
-            tid: "4bf92f3577b34da6a3ce929d0e0e4736".to_string(),
+            version: TOKEN_VERSION,
+            url: "https://cdn.example.com/video.mp4".to_string(),
+            headers,
+            filename: "demo.mp4".to_string(),
+            kind: "stream".to_string(),
+            expires_at: 1_800_000_000,
+            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".to_string(),
         };
 
         let tok = seal_token_with_nonce(secret, &payload, [7u8; NONCE_LEN]).unwrap();

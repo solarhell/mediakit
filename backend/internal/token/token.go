@@ -27,13 +27,13 @@ const (
 
 // Payload is the wire format shared with the Rust Cloudflare Worker stream-proxy.
 type Payload struct {
-	V        int               `json:"v"`
-	URL      string            `json:"u"`
-	Headers  map[string]string `json:"h,omitempty"`
-	Filename string            `json:"f,omitempty"`
-	Kind     string            `json:"k"`
-	Exp      int64             `json:"exp"`
-	TraceID  string            `json:"tid,omitempty"`
+	Version   int               `json:"version"`
+	URL       string            `json:"url"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Filename  string            `json:"filename,omitempty"`
+	Kind      string            `json:"kind"`
+	ExpiresAt int64             `json:"expires_at"`
+	TraceID   string            `json:"trace_id,omitempty"`
 }
 
 // Signer encrypts and decrypts stateless capability tokens using AES-256-GCM.
@@ -60,11 +60,11 @@ func NewSigner(secret string) (*Signer, error) {
 
 // Seal encrypts payload into a URL-safe base64 token (no padding): base64url(nonce || ciphertext || tag).
 func (s *Signer) Seal(p Payload) (string, error) {
-	if p.V == 0 {
-		p.V = Version
+	if p.Version == 0 {
+		p.Version = Version
 	}
-	if p.Exp == 0 {
-		p.Exp = time.Now().Add(DefaultTTL).Unix()
+	if p.ExpiresAt == 0 {
+		p.ExpiresAt = time.Now().Add(DefaultTTL).Unix()
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -101,10 +101,10 @@ func (s *Signer) Open(tokenStr string, now time.Time) (*Payload, error) {
 	if err := json.Unmarshal(plain, &p); err != nil {
 		return nil, fmt.Errorf("unmarshal payload: %w", err)
 	}
-	if p.V != Version {
-		return nil, fmt.Errorf("unsupported token version: %d", p.V)
+	if p.Version != Version {
+		return nil, fmt.Errorf("unsupported token version: %d", p.Version)
 	}
-	if p.Exp <= now.Unix() {
+	if p.ExpiresAt <= now.Unix() {
 		return nil, errors.New("token expired")
 	}
 	return &p, nil
@@ -124,5 +124,5 @@ func (s *Signer) BuildProxyURL(baseURL string, p Payload) (string, error) {
 	case KindHLS:
 		path = "/hls"
 	}
-	return fmt.Sprintf("%s%s?t=%s", base, path, url.QueryEscape(tok)), nil
+	return fmt.Sprintf("%s%s?token=%s", base, path, url.QueryEscape(tok)), nil
 }
