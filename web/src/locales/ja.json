@@ -34,6 +34,8 @@
     "adblockRetry": "解除しました・再チェックして続行",
     "adblockChecking": "再チェック中...",
     "adblockCancel": "キャンセル",
+    "rateLimited": "リクエストが多すぎます。しばらくしてからもう一度お試しください。",
+    "rateLimitedSeconds": "リクエストが多すぎます。{{seconds}} 秒後にもう一度お試しください。",
     "gallery": "画像ギャラリー",
     "openAll": "すべての画像を開く",
     "parts": "パート選択",

@@ -34,6 +34,8 @@
     "adblockRetry": "I've Disabled It — Recheck & Continue",
     "adblockChecking": "Rechecking...",
     "adblockCancel": "Cancel",
+    "rateLimited": "Too many requests. Please wait a moment and try again.",
+    "rateLimitedSeconds": "Too many requests. Please try again in {{seconds}}s.",
     "gallery": "Image Gallery",
     "openAll": "Open All Images",
     "parts": "Parts",

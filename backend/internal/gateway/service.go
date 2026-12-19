@@ -15,6 +15,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/cache"
 	"github.com/solarhell/mediakit/backend/internal/parsers"
 	"github.com/solarhell/mediakit/backend/internal/platform"
+	"github.com/solarhell/mediakit/backend/internal/ratelimit"
 	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
 	"github.com/solarhell/mediakit/backend/internal/traceid"
@@ -42,6 +43,7 @@ type Config struct {
 	LocalKitesurf bool                                 // Whether LocalNode has Kitesurf configured
 	HealthChecker NodeHealthChecker                    // Optional controller reconciler
 	Store         *store.Store                         // Optional SQLite permanent metadata & stats store
+	Guard         *ratelimit.Guard                     // Optional anti-abuse limiter, concurrency & PoW guard
 	CacheCapacity int                                  // Max cached parse entries (default 2048)
 	ProxyBaseURL  string                               // e.g. https://proxy.dl.example.com
 	Signer        *token.Signer                        // Optional AES-256-GCM signer for Worker URLs
@@ -85,6 +87,14 @@ func (s *Service) CacheStats() cache.Stats {
 		return cache.Stats{}
 	}
 	return s.cache.Stats()
+}
+
+// GuardStats returns live anti-abuse telemetry for /status.
+func (s *Service) GuardStats() ratelimit.Stats {
+	if s == nil || s.cfg.Guard == nil {
+		return ratelimit.Stats{}
+	}
+	return s.cfg.Guard.Stats()
 }
 
 func cacheTTLForPlatform(platformID string) time.Duration {
@@ -216,30 +226,48 @@ func (s *Service) resolveAndBuild(
 	spec := platform.Detect(extractedURL)
 	cacheKey := spec.ID + "|" + extractedURL + "|" + preferredQuality
 
-	res, hit, err := s.cache.GetOrDo(ctx, cacheKey, func(fnCtx context.Context) (cachedResult, time.Duration, error) {
-		ttl := cacheTTLForPlatform(spec.ID)
+	// Fast-path Cache HIT: never consumes MISS rate limits, concurrency slots, or PoW challenges.
+	var (
+		res cachedResult
+		hit bool
+		err error
+	)
+	if cached, ok := s.cache.Get(cacheKey); ok {
+		res = cached
+		hit = true
+	} else {
+		var release func()
+		release, err = s.cfg.Guard.BeforeUpstreamMiss(ctx)
+		if err != nil {
+			return nil, "", "", false, err
+		}
+		defer release()
 
-		// 1. Try native Go parser first via regional NodeService.ProxyFetch.
-		if nativeMedia, resolvedBy, nativeErr := s.parseNativeWithFallback(fnCtx, spec, extractedURL); nativeErr == nil {
-			return cachedResult{native: nativeMedia, resolvedBy: resolvedBy}, ttl, nil
-		} else if errors.Is(nativeErr, parsers.ErrNotFound) {
-			return cachedResult{}, 0, connect.NewError(connect.CodeNotFound, nativeErr.Error()).WithCause(nativeErr)
-		} else if !errors.Is(nativeErr, parsers.ErrNoNativeParser) {
-			traceid.Logger(fnCtx, s.logger).Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", nativeErr)
+		res, hit, err = s.cache.GetOrDo(ctx, cacheKey, func(fnCtx context.Context) (cachedResult, time.Duration, error) {
+			ttl := cacheTTLForPlatform(spec.ID)
 
-			// 1.5 Try JS rendering fallback via Cloudflare Kitesurf / self-hosted Kitesurf.
-			if renderedMedia, renderedBy, renderErr := s.parseRenderedWithFallback(fnCtx, spec, extractedURL); renderErr == nil {
-				return cachedResult{native: renderedMedia, resolvedBy: renderedBy}, ttl, nil
+			// 1. Try native Go parser first via regional NodeService.ProxyFetch.
+			if nativeMedia, resolvedBy, nativeErr := s.parseNativeWithFallback(fnCtx, spec, extractedURL); nativeErr == nil {
+				return cachedResult{native: nativeMedia, resolvedBy: resolvedBy}, ttl, nil
+			} else if errors.Is(nativeErr, parsers.ErrNotFound) {
+				return cachedResult{}, 0, connect.NewError(connect.CodeNotFound, nativeErr.Error()).WithCause(nativeErr)
+			} else if !errors.Is(nativeErr, parsers.ErrNoNativeParser) {
+				traceid.Logger(fnCtx, s.logger).Warn("native parser failed, trying kitesurf render fallback", "platform", spec.ID, "error", nativeErr)
+
+				// 1.5 Try JS rendering fallback via Cloudflare Kitesurf / self-hosted Kitesurf.
+				if renderedMedia, renderedBy, renderErr := s.parseRenderedWithFallback(fnCtx, spec, extractedURL); renderErr == nil {
+					return cachedResult{native: renderedMedia, resolvedBy: renderedBy}, ttl, nil
+				}
 			}
-		}
 
-		// 2. Fallback to yt-dlp across regional nodes.
-		dlpResp, resolvedBy, dlpErr := s.extractWithFallback(fnCtx, spec, extractedURL, preferredQuality)
-		if dlpErr != nil {
-			return cachedResult{}, 0, dlpErr
-		}
-		return cachedResult{dlp: dlpResp, resolvedBy: resolvedBy}, ttl, nil
-	})
+			// 2. Fallback to yt-dlp across regional nodes.
+			dlpResp, resolvedBy, dlpErr := s.extractWithFallback(fnCtx, spec, extractedURL, preferredQuality)
+			if dlpErr != nil {
+				return cachedResult{}, 0, dlpErr
+			}
+			return cachedResult{dlp: dlpResp, resolvedBy: resolvedBy}, ttl, nil
+		})
+	}
 	if err != nil {
 		return nil, "", "", hit, err
 	}

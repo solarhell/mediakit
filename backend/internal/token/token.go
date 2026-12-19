@@ -18,7 +18,7 @@ import (
 const (
 	Version     = 1
 	AAD         = "mediakit-proxy-v1"
-	DefaultTTL  = 2 * time.Hour
+	DefaultTTL  = 45 * time.Minute
 	KindStream  = "stream"
 	KindImage   = "img"
 	KindHLS     = "hls"

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/solarhell/mediakit/backend/internal/gateway"
 	"github.com/solarhell/mediakit/backend/internal/hotupgrade"
 	"github.com/solarhell/mediakit/backend/internal/node"
+	"github.com/solarhell/mediakit/backend/internal/ratelimit"
 	"github.com/solarhell/mediakit/backend/internal/store"
 	"github.com/solarhell/mediakit/backend/internal/token"
 	"github.com/solarhell/mediakit/backend/internal/traceid"
@@ -129,6 +131,20 @@ func main() {
 			go reconciler.Run(reconcileCtx)
 		}
 
+		powSecret := envOr("MEDIAKIT_POW_SECRET", os.Getenv("MEDIAKIT_PROXY_SECRET"))
+		guard := ratelimit.NewGuard(ratelimit.Config{
+			APIKeys:           ratelimit.ParseCSV(os.Getenv("MEDIAKIT_API_KEYS")),
+			AllowedOrigins:    ratelimit.ParseCSV(os.Getenv("MEDIAKIT_ALLOWED_ORIGINS")),
+			GeneralPerMin:     envInt("MEDIAKIT_GENERAL_PER_MIN", 60),
+			MissPerMin:        envInt("MEDIAKIT_MISS_PER_MIN", 10),
+			MissPerHour:       envInt("MEDIAKIT_MISS_PER_HOUR", 80),
+			MaxInflightPerIP:  envInt("MEDIAKIT_MAX_INFLIGHT_PER_IP", 2),
+			MaxGlobalUpstream: envInt("MEDIAKIT_MAX_GLOBAL_UPSTREAM", 8),
+			PowSecret:         powSecret,
+			PowThreshold10Min: envInt("MEDIAKIT_POW_THRESHOLD_10M", 5),
+			Logger:            logger,
+		})
+
 		gw = gateway.NewService(gateway.Config{
 			Nodes:         remoteNodes,
 			LocalNode:     localNode,
@@ -137,16 +153,23 @@ func main() {
 			LocalKitesurf: localNode.HasKitesurf(),
 			HealthChecker: reconciler,
 			Store:         dbStore,
+			Guard:         guard,
 			ProxyBaseURL:  os.Getenv("MEDIAKIT_PROXY_BASE_URL"),
 			Signer:        signer,
 			Logger:        logger,
 		})
 		mediaServer := connect.NewServer(
 			traceid.NewServerInterceptor(logger, *nodeID, *region),
+			guard.NewServerInterceptor(mediakitv1connect.MediaServiceParseProcedure),
 		)
 		mediakitv1connect.RegisterMediaServiceHandler(mediaServer, gw)
 		connecthttp.Mount(mux, mediaServer)
-		logger.Info("registered MediaService", "service", mediakitv1connect.MediaServiceName, "remote_nodes", len(remoteNodes))
+		logger.Info("registered MediaService",
+			"service", mediakitv1connect.MediaServiceName,
+			"remote_nodes", len(remoteNodes),
+			"pow_enabled", powSecret != "",
+			"origin_guard", os.Getenv("MEDIAKIT_ALLOWED_ORIGINS") != "",
+		)
 	}
 
 	specs := []hotupgrade.ListenerSpec{{Name: "api", Addr: *addr}}
@@ -162,7 +185,7 @@ func main() {
 	startupMode = acquired.Mode
 
 	srv := &http.Server{
-		Handler:           h2c.NewHandler(withCORS(mux, *corsOrigin), &http2.Server{}),
+		Handler:           h2c.NewHandler(ratelimit.WithClientIP(withCORS(mux, *corsOrigin)), &http2.Server{}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	apiErr := startServingHTTP(srv, acquired.Listeners["api"])
@@ -273,6 +296,7 @@ func buildManagementMux(
 			"uptime_seconds": int64(time.Since(startedAt).Seconds()),
 			"nodes":          reconciler.Snapshot(),
 			"cache":          gw.CacheStats(),
+			"ratelimit":      gw.GuardStats(),
 			"stats":          statsSummary,
 		})
 	})
@@ -332,12 +356,27 @@ func loadRemoteNodes(raw string, logger *slog.Logger) ([]gateway.RegionalNode, [
 	return nodes, targets
 }
 
-func withCORS(next http.Handler, origin string) http.Handler {
+func withCORS(next http.Handler, rawOrigin string) http.Handler {
+	allowed := ratelimit.ParseCSV(rawOrigin)
+	allowAll := len(allowed) == 0 || (len(allowed) == 1 && allowed[0] == "*")
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, o := range allowed {
+		allowedSet[strings.TrimRight(strings.ToLower(o), "/")] = struct{}{}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", origin)
+		if allowAll {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else {
+			reqOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+			if _, ok := allowedSet[strings.TrimRight(strings.ToLower(reqOrigin), "/")]; ok {
+				w.Header().Set("Access-Control-Allow-Origin", reqOrigin)
+				w.Header().Add("Vary", "Origin")
+			}
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Authorization, X-Request-ID, traceparent")
-		w.Header().Set("Access-Control-Expose-Headers", "Connect-Protocol-Version, X-Request-ID, X-Trace-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Authorization, X-Request-ID, traceparent, X-API-Key, X-Mediakit-Pow")
+		w.Header().Set("Access-Control-Expose-Headers", "Connect-Protocol-Version, X-Request-ID, X-Trace-ID, X-Mediakit-Cache, Retry-After, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, X-Mediakit-Pow-Challenge")
+		w.Header().Set("Access-Control-Max-Age", "600")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -349,6 +388,17 @@ func withCORS(next http.Handler, origin string) http.Handler {
 func envOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return n
 	}
 	return fallback
 }

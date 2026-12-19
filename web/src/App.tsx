@@ -340,6 +340,13 @@ export function App({ initialPath }: AppProps) {
     } catch (err) {
       let msg = err instanceof Error ? err.message : String(err);
       if (err instanceof ConnectError) {
+        if (err.code === Code.ResourceExhausted) {
+          const retrySec = Number.parseInt(err.metadata.get("retry-after") || "", 10);
+          msg =
+            Number.isFinite(retrySec) && retrySec > 0
+              ? t("common.rateLimitedSeconds", { seconds: retrySec })
+              : t("common.rateLimited");
+        }
         const reqId = err.metadata.get("x-request-id") || err.metadata.get("x-trace-id");
         if (reqId) {
           msg = `${msg} (Ref: ${reqId})`;

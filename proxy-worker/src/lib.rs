@@ -57,6 +57,21 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         ));
     }
 
+    // Optional third-party hotlink guard: only rejects requests that carry a Referer header
+    // pointing to a foreign domain outside ALLOWED_REFERER_HOSTS (empty Referer is allowed
+    // so direct browser downloads, rel=noreferrer, and native download managers keep working).
+    if let Ok(allowed_raw) = env.var("ALLOWED_REFERER_HOSTS") {
+        let allowed_hosts = allowed_raw.to_string();
+        if !allowed_hosts.trim().is_empty() && !is_referer_allowed(&req, &allowed_hosts) {
+            log_proxy_event(&path, &req_id, &trace_id, "", 403, started_ms, &cf_ray, Some("hotlink blocked"));
+            return Ok(with_trace_headers(
+                Response::error("Hotlinking not allowed", 403)?,
+                &req_id,
+                &trace_id,
+            ));
+        }
+    }
+
     let secret = match env.secret("PROXY_SECRET").or_else(|_| env.var("PROXY_SECRET")) {
         Ok(val) => val.to_string(),
         Err(_) => {
@@ -358,6 +373,24 @@ fn log_proxy_event(
         "error": error.unwrap_or(""),
     });
     console_log!("{}", record);
+}
+
+fn is_referer_allowed(req: &Request, allowed_csv: &str) -> bool {
+    let referer = match req.headers().get("referer") {
+        Ok(Some(v)) if !v.trim().is_empty() => v,
+        _ => return true,
+    };
+    let host = match Url::parse(&referer).ok().and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase())) {
+        Some(h) if !h.is_empty() => h,
+        _ => return true,
+    };
+    allowed_csv.split(',').any(|raw| {
+        let pat = raw.trim().to_ascii_lowercase();
+        if pat.is_empty() {
+            return false;
+        }
+        host == pat || host.ends_with(&format!(".{pat}"))
+    })
 }
 
 fn percent_encode_filename(input: &str) -> String {

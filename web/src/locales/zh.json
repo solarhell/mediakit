@@ -34,6 +34,8 @@
     "adblockRetry": "我已关闭，重新检测并继续",
     "adblockChecking": "正在重新检测...",
     "adblockCancel": "暂不提取",
+    "rateLimited": "请求过于频繁，请稍后再试。",
+    "rateLimitedSeconds": "请求过于频繁，请 {{seconds}} 秒后再试。",
     "gallery": "高清图集",
     "openAll": "打开全部图片",
     "parts": "选集",
