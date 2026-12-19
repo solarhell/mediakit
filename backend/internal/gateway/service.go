@@ -442,6 +442,7 @@ func (f remoteNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) 
 		Url:             req.URL,
 		Method:          req.Method,
 		Headers:         req.Headers,
+		Body:            req.Body,
 		FollowRedirects: req.FollowRedirects,
 		TlsProfile:      req.TLSProfile,
 	})
@@ -469,6 +470,7 @@ func (f localNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (
 		Url:             req.URL,
 		Method:          req.Method,
 		Headers:         req.Headers,
+		Body:            req.Body,
 		FollowRedirects: req.FollowRedirects,
 		TlsProfile:      req.TLSProfile,
 	}))

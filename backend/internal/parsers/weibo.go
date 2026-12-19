@@ -2,12 +2,17 @@ package parsers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"net/url"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 )
@@ -27,11 +32,20 @@ type weiboStatusPayload struct {
 	Data weiboStatusItem `json:"data"`
 }
 
+type weiboVisitorResp struct {
+	Retcode int    `json:"retcode"`
+	Msg     string `json:"msg"`
+	Data    struct {
+		Sub  string `json:"sub"`
+		Subp string `json:"subp"`
+	} `json:"data"`
+}
+
 type weiboStatusItem struct {
-	ID       string `json:"id"`
-	Text     string `json:"text"`
-	RawText  string `json:"raw_text"`
-	User     struct {
+	ID      string `json:"id"`
+	Text    string `json:"text"`
+	RawText string `json:"raw_text"`
+	User    struct {
 		ScreenName string `json:"screen_name"`
 	} `json:"user"`
 	Pics []struct {
@@ -57,6 +71,7 @@ type weiboStatusItem struct {
 func parseWeibo(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMedia, error) {
 	targetURL := rawURL
 	statusID := extractWeiboStatusID(targetURL)
+	needVisitor := false
 
 	// Expand t.cn or mapp.api.weibo.cn/fx/ links first.
 	if statusID == "" || strings.Contains(strings.ToLower(targetURL), "mapp.api.weibo.cn/fx/") {
@@ -70,6 +85,9 @@ func parseWeibo(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMed
 			return nil, fmt.Errorf("weibo fetch page: %w", err)
 		}
 		targetURL = resp.FinalURL
+		if strings.Contains(strings.ToLower(targetURL), "visitor.passport.weibo") {
+			needVisitor = true
+		}
 		statusID = extractWeiboStatusID(targetURL)
 		pageHTML := string(resp.Body)
 
@@ -105,34 +123,127 @@ func parseWeibo(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMed
 		return nil, errors.New("weibo: failed to extract status id")
 	}
 
+	normalizedStatusURL := fmt.Sprintf("https://m.weibo.cn/detail/%s", statusID)
 	apiURL := fmt.Sprintf("https://m.weibo.cn/statuses/show?id=%s", statusID)
+
+	if !needVisitor {
+		if payload, ok, err := fetchWeiboMobileShow(ctx, apiURL, normalizedStatusURL, "", fetcher); err == nil && ok {
+			return buildWeiboMedia(normalizedStatusURL, &payload.Data)
+		}
+	}
+
+	// Obtain mobile visitor cookies via passport genvisitor2 and retry statuses/show.
+	cookieHeader, err := fetchWeiboVisitorCookies(ctx, normalizedStatusURL, fetcher)
+	if err != nil {
+		return nil, err
+	}
+	payload, ok, err := fetchWeiboMobileShow(ctx, apiURL, normalizedStatusURL, cookieHeader, fetcher)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("weibo: status api returned ok!=1")
+	}
+	return buildWeiboMedia(normalizedStatusURL, &payload.Data)
+}
+
+func fetchWeiboMobileShow(
+	ctx context.Context,
+	apiURL, referer, cookieHeader string,
+	fetcher Fetcher,
+) (*weiboStatusPayload, bool, error) {
+	headers := map[string]string{
+		"Accept":          "application/json, text/plain, */*",
+		"Accept-Language": "zh-CN,zh;q=0.9",
+		"Referer":         referer,
+		"User-Agent":      weiboHeaders["User-Agent"],
+	}
+	if cookieHeader != "" {
+		headers["Cookie"] = cookieHeader
+	}
 	resp, err := fetcher.Fetch(ctx, FetchRequest{
 		URL:             apiURL,
-		Headers:         weiboHeaders,
+		Headers:         headers,
 		FollowRedirects: true,
 		TLSProfile:      "safari_ios",
 	})
 	if err != nil {
-		return nil, fmt.Errorf("weibo mobile show api: %w", err)
+		return nil, false, fmt.Errorf("weibo mobile show api: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("weibo mobile show status %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("weibo mobile show status %d", resp.StatusCode)
 	}
 
 	var payload weiboStatusPayload
 	if err := json.Unmarshal(resp.Body, &payload); err != nil {
-		return nil, fmt.Errorf("weibo decode status json: %w", err)
+		return nil, false, fmt.Errorf("weibo decode status json: %w", err)
 	}
 	if payload.OK != 1 {
-		return nil, errors.New("weibo: status api returned ok!=1")
+		return &payload, false, nil
+	}
+	return &payload, true, nil
+}
+
+func fetchWeiboVisitorCookies(ctx context.Context, returnURL string, fetcher Fetcher) (string, error) {
+	reqIDBytes := make([]byte, 16)
+	_, _ = rand.Read(reqIDBytes)
+	form := url.Values{
+		"cb":         {"visitor_gray_callback"},
+		"ver":        {"20250916"},
+		"request_id": {hex.EncodeToString(reqIDBytes)},
+		"tid":        {""},
+		"from":       {"weibo"},
+		"webdriver":  {"false"},
+		"rid":        {fmt.Sprintf("%d", time.Now().UnixMilli())},
+		"return_url": {returnURL},
 	}
 
-	return buildWeiboMedia(fmt.Sprintf("https://m.weibo.cn/detail/%s", statusID), &payload.Data)
+	resp, err := fetcher.Fetch(ctx, FetchRequest{
+		URL:    "https://visitor.passport.weibo.cn/visitor/genvisitor2",
+		Method: "POST",
+		Headers: map[string]string{
+			"Content-Type": "application/x-www-form-urlencoded",
+			"Referer":      returnURL,
+			"User-Agent":   weiboHeaders["User-Agent"],
+		},
+		Body:            []byte(form.Encode()),
+		FollowRedirects: true,
+		TLSProfile:      "safari_ios",
+	})
+	if err != nil {
+		return "", fmt.Errorf("weibo genvisitor2: %w", err)
+	}
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("weibo genvisitor2 status %d", resp.StatusCode)
+	}
+
+	raw := string(resp.Body)
+	start := strings.IndexByte(raw, '{')
+	end := strings.LastIndexByte(raw, '}')
+	if start < 0 || end <= start {
+		return "", errors.New("weibo genvisitor2: invalid jsonp payload")
+	}
+
+	var visitor weiboVisitorResp
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &visitor); err != nil {
+		return "", fmt.Errorf("weibo decode visitor json: %w", err)
+	}
+	if visitor.Retcode != 20000000 || visitor.Data.Sub == "" || visitor.Data.Subp == "" {
+		return "", fmt.Errorf("weibo visitor rejected: retcode=%d msg=%s", visitor.Retcode, visitor.Msg)
+	}
+	return fmt.Sprintf("SUB=%s; SUBP=%s; WEIBOCN_FROM=1110006030", visitor.Data.Sub, visitor.Data.Subp), nil
 }
 
 func extractWeiboStatusID(s string) string {
 	if m := weiboStatusIDRe.FindStringSubmatch(s); len(m) == 2 {
 		return m[1]
+	}
+	if parsed, err := url.Parse(s); err == nil {
+		if inner := parsed.Query().Get("url"); inner != "" {
+			if m := weiboStatusIDRe.FindStringSubmatch(inner); len(m) == 2 {
+				return m[1]
+			}
+		}
 	}
 	return ""
 }
@@ -178,20 +289,29 @@ func buildWeiboMedia(normalizedURL string, item *weiboStatusItem) (*ParsedMedia,
 			}
 		}
 		if len(assets) == 0 && len(item.PageInfo.URLs) > 0 {
+			type candidate struct {
+				key   string
+				url   string
+				score int
+			}
+			var cands []candidate
 			for k, u := range item.PageInfo.URLs {
 				if strings.TrimSpace(u) == "" {
 					continue
 				}
+				cands = append(cands, candidate{key: k, url: upgradeHTTPS(u), score: scoreWeiboURLKey(k)})
+			}
+			sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
+			if len(cands) > 0 {
 				assets = append(assets, ParsedAsset{
-					ID:          "video-" + k,
-					Label:       k,
+					ID:          "video-" + cands[0].key,
+					Label:       weiboQualityLabel(cands[0].key),
 					MimeType:    "video/mp4",
 					Extension:   "mp4",
-					DirectURL:   upgradeHTTPS(u),
+					DirectURL:   cands[0].url,
 					Headers:     weiboHeaders,
 					PreferProxy: true,
 				})
-				break
 			}
 		}
 	}
@@ -242,6 +362,36 @@ func buildWeiboMedia(normalizedURL string, item *weiboStatusItem) (*ParsedMedia,
 		Kind:            kind,
 		Assets:          assets,
 	}, nil
+}
+
+func scoreWeiboURLKey(k string) int {
+	lower := strings.ToLower(k)
+	switch {
+	case strings.Contains(lower, "1080"):
+		return 1080
+	case strings.Contains(lower, "720"):
+		return 720
+	case strings.Contains(lower, "hd"):
+		return 480
+	case strings.Contains(lower, "ld") || strings.Contains(lower, "360"):
+		return 360
+	default:
+		return 100
+	}
+}
+
+func weiboQualityLabel(k string) string {
+	lower := strings.ToLower(k)
+	switch {
+	case strings.Contains(lower, "1080"):
+		return "1080p MP4"
+	case strings.Contains(lower, "720"):
+		return "720p MP4"
+	case strings.Contains(lower, "hd"):
+		return "高清 MP4"
+	default:
+		return "MP4"
+	}
 }
 
 var htmlTagRe = regexp.MustCompile(`<[^>]+>`)

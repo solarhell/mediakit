@@ -18,6 +18,7 @@ type FetchRequest struct {
 	URL             string
 	Method          string
 	Headers         map[string]string
+	Body            []byte
 	FollowRedirects bool
 	TLSProfile      string // "chrome", "firefox", "safari", "safari_ios", "auto"
 }

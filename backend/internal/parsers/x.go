@@ -71,6 +71,9 @@ func parseX(ctx context.Context, rawURL string, fetcher Fetcher) (*ParsedMedia, 
 	if err != nil {
 		return nil, fmt.Errorf("x fxtwitter api: %w", err)
 	}
+	if resp.StatusCode == 404 {
+		return nil, fmt.Errorf("%w: x tweet not found (404)", ErrNotFound)
+	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("x fxtwitter status %d", resp.StatusCode)
 	}

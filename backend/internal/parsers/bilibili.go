@@ -54,13 +54,19 @@ type biliPlayURLResp struct {
 		} `json:"durl"`
 		Dash *struct {
 			Video []struct {
-				ID      int    `json:"id"`
-				BaseURL string `json:"baseUrl"`
-				Height  int    `json:"height"`
+				ID             int      `json:"id"`
+				BaseURL        string   `json:"baseUrl"`
+				BaseURLSnake   string   `json:"base_url"`
+				BackupURL      []string `json:"backupUrl"`
+				BackupURLSnake []string `json:"backup_url"`
+				Height         int      `json:"height"`
 			} `json:"video"`
 			Audio []struct {
-				ID      int    `json:"id"`
-				BaseURL string `json:"baseUrl"`
+				ID             int      `json:"id"`
+				BaseURL        string   `json:"baseUrl"`
+				BaseURLSnake   string   `json:"base_url"`
+				BackupURL      []string `json:"backupUrl"`
+				BackupURLSnake []string `json:"backup_url"`
 			} `json:"audio"`
 		} `json:"dash"`
 	} `json:"data"`
@@ -171,7 +177,8 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 	}
 	if len(assets) == 0 && play.Data.Dash != nil {
 		for i, v := range play.Data.Dash.Video {
-			if v.BaseURL == "" {
+			streamURL := pickBestBiliCDN(firstNonEmpty(v.BaseURL, v.BaseURLSnake), v.BackupURL, v.BackupURLSnake)
+			if streamURL == "" {
 				continue
 			}
 			label := fmt.Sprintf("%dp (视频轨)", v.Height)
@@ -183,13 +190,14 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 				Label:       label,
 				MimeType:    "video/mp4",
 				Extension:   "mp4",
-				DirectURL:   v.BaseURL,
+				DirectURL:   streamURL,
 				Headers:     biliHeaders,
 				PreferProxy: true,
 			})
 		}
 		for i, a := range play.Data.Dash.Audio {
-			if a.BaseURL == "" {
+			streamURL := pickBestBiliCDN(firstNonEmpty(a.BaseURL, a.BaseURLSnake), a.BackupURL, a.BackupURLSnake)
+			if streamURL == "" {
 				continue
 			}
 			assets = append(assets, ParsedAsset{
@@ -197,7 +205,7 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 				Label:       "音频 (m4a)",
 				MimeType:    "audio/mp4",
 				Extension:   "m4a",
-				DirectURL:   a.BaseURL,
+				DirectURL:   streamURL,
 				Headers:     biliHeaders,
 				PreferProxy: true,
 			})
@@ -219,13 +227,14 @@ func parseBilibili(ctx context.Context, rawURL string, fetcher Fetcher) (*Parsed
 			var dashPlay biliPlayURLResp
 			if json.Unmarshal(dashResp.Body, &dashPlay) == nil && dashPlay.Code == 0 && dashPlay.Data.Dash != nil {
 				for _, a := range dashPlay.Data.Dash.Audio {
-					if a.BaseURL != "" {
+					streamURL := pickBestBiliCDN(firstNonEmpty(a.BaseURL, a.BaseURLSnake), a.BackupURL, a.BackupURLSnake)
+					if streamURL != "" {
 						assets = append(assets, ParsedAsset{
 							ID:          "dash-a-0",
 							Label:       "纯音频 (m4a)",
 							MimeType:    "audio/mp4",
 							Extension:   "m4a",
-							DirectURL:   a.BaseURL,
+							DirectURL:   streamURL,
 							Headers:     biliHeaders,
 							PreferProxy: true,
 						})
@@ -289,4 +298,55 @@ func biliQualityLabel(qn int) string {
 	default:
 		return "MP4"
 	}
+}
+
+// pickBestBiliCDN avoids China PCDN/MCDN nodes (e.g. *.mcdn.bilivideo.cn:8082)
+// that global edge proxies cannot reach, preferring standard port-443 upos-* CDN mirrors.
+func pickBestBiliCDN(primary string, backupGroups ...[]string) string {
+	candidates := make([]string, 0, 4)
+	if strings.TrimSpace(primary) != "" {
+		candidates = append(candidates, primary)
+	}
+	for _, group := range backupGroups {
+		for _, u := range group {
+			if strings.TrimSpace(u) != "" {
+				candidates = append(candidates, u)
+			}
+		}
+	}
+	best := ""
+	bestScore := -100
+	for _, raw := range candidates {
+		score := scoreBiliCDN(raw)
+		if score > bestScore {
+			bestScore = score
+			best = raw
+		}
+	}
+	return best
+}
+
+func scoreBiliCDN(raw string) int {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return -50
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	score := 0
+	if port == "" || port == "443" {
+		score += 20
+	} else {
+		score -= 30
+	}
+	if strings.Contains(host, "mcdn.") || strings.Contains(host, "szbdyd.") || strings.Contains(host, "pcdn") {
+		score -= 40
+	}
+	if strings.HasPrefix(host, "upos-") {
+		score += 30
+	}
+	if strings.Contains(host, ".bilivideo.com") {
+		score += 15
+	}
+	return score
 }

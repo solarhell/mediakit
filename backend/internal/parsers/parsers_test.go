@@ -211,3 +211,58 @@ func TestParseWeiboVideo(t *testing.T) {
 		t.Fatalf("unexpected weibo result: %+v", got)
 	}
 }
+
+func TestParseWeiboVisitorFlow(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		switch {
+		case strings.Contains(req.URL, "mapp.api.weibo.cn/fx/"):
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   "https://visitor.passport.weibo.cn/visitor/visitor?entry=sinawap&a=enter&url=https%3A%2F%2Fm.weibo.cn%2Fstatus%2F5284123792902355",
+				Body:       []byte("<html>visitor</html>"),
+			}, nil
+		case strings.Contains(req.URL, "visitor/genvisitor2"):
+			if req.Method != "POST" || len(req.Body) == 0 {
+				t.Fatalf("expected POST with form body, got method=%s len=%d", req.Method, len(req.Body))
+			}
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body:       []byte(`window.visitor_gray_callback && visitor_gray_callback({"retcode":20000000,"msg":"succ","data":{"sub":"_2AkSubToken","subp":"0033SubpToken"}});`),
+			}, nil
+		case strings.Contains(req.URL, "m.weibo.cn/statuses/show?id=5284123792902355"):
+			if !strings.Contains(req.Headers["Cookie"], "SUB=_2AkSubToken") {
+				t.Fatalf("missing visitor cookie header: %+v", req.Headers)
+			}
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body:       []byte(`{"ok":1,"data":{"id":"5284123792902355","text":"微博分享视频","user":{"screen_name":"测试号"},"page_info":{"page_pic":{"url":"http://wx1.sinaimg.cn/c.jpg"},"urls":{"mp4_ld_mp4":"http://f.video.weibocdn.com/ld.mp4","mp4_720p_mp4":"http://f.video.weibocdn.com/720.mp4"}}}}`),
+			}, nil
+		default:
+			t.Fatalf("unexpected weibo url: %s", req.URL)
+			return nil, nil
+		}
+	}}
+
+	got, err := Parse(context.Background(), "weibo", "https://mapp.api.weibo.cn/fx/demo.html", fetcher)
+	if err != nil {
+		t.Fatalf("Parse weibo visitor flow failed: %v", err)
+	}
+	if got.Assets[0].DirectURL != "https://f.video.weibocdn.com/720.mp4" || got.Assets[0].Label != "720p MP4" {
+		t.Fatalf("expected 720p url, got: %+v", got.Assets[0])
+	}
+}
+
+func TestPickBestBiliCDN(t *testing.T) {
+	got := pickBestBiliCDN(
+		"https://xy122x189x46x72xy.mcdn.bilivideo.cn:8082/v1/resource/audio.m4s",
+		[]string{
+			"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s",
+			"https://cn-jsnj-cu-01-02.bilivideo.com/upgcxcode/audio.m4s",
+		},
+	)
+	if !strings.Contains(got, "upos-sz-mirrorcos.bilivideo.com") {
+		t.Fatalf("expected upos mirror, got %s", got)
+	}
+}
