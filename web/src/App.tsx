@@ -644,7 +644,7 @@ export function App({ initialPath }: AppProps) {
                       activePlatform === item.id ? "platform-pill active" : "platform-pill"
                     }
                   >
-                    <PlatformIcon id={item.id} size={22} />
+                    <PlatformIcon id={item.id} size={24} />
                     <span className="platform-pill-name">{platformLabel(t, item.id)}</span>
                   </span>
                 ))}
