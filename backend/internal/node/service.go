@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 	mediakitv1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
 	"github.com/solarhell/mediakit/backend/internal/browserhttp"
 	"github.com/solarhell/mediakit/backend/internal/traceid"
@@ -30,15 +30,15 @@ const (
 
 // Config configures a regional MediaKit node.
 type Config struct {
-	NodeID               string
-	Region               string
-	YtdlpBin             string
-	YtdlpProxy           string // Optional socks5/http proxy (e.g. mihomo on hk node)
-	MaxDlpConcurrency    int
-	CFAccountID          string // Cloudflare account ID for Browser Run (browser=kitesurf)
-	CFAPIToken           string // Cloudflare API token with Browser Rendering permission
-	SelfHostedKitesurf   string // Optional self-hosted Kitesurf endpoint (fallback on CF 429)
-	Logger               *slog.Logger
+	NodeID             string
+	Region             string
+	YtdlpBin           string
+	YtdlpProxy         string // Optional socks5/http proxy (e.g. mihomo on hk node)
+	MaxDlpConcurrency  int
+	CFAccountID        string // Cloudflare account ID for Browser Run (browser=kitesurf)
+	CFAPIToken         string // Cloudflare API token with Browser Rendering permission
+	SelfHostedKitesurf string // Optional self-hosted Kitesurf endpoint (fallback on CF 429)
+	Logger             *slog.Logger
 }
 
 // Service implements mediakitv1connect.NodeServiceHandler.

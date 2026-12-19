@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 )
 
 // NewServerInterceptor installs the outermost ConnectRPC tracing & request-ID interceptor.

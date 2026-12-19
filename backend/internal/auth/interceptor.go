@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 )
 
 // NewBearerInterceptor enforces an Authorization: Bearer <token> header on unary RPCs

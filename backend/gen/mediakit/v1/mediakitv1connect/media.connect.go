@@ -5,7 +5,7 @@
 package mediakitv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
 	errors "errors"
 	v1 "github.com/solarhell/mediakit/backend/gen/mediakit/v1"
