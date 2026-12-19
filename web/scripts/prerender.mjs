@@ -35,7 +35,7 @@ async function main() {
     const outFile =
       routePath === "/"
         ? templatePath
-        : path.join(distDir, routePath.replace(/^\/+/, ""), "index.html");
+        : path.join(distDir, `${routePath.replace(/^\/+/, "")}.html`);
 
     await fs.mkdir(path.dirname(outFile), { recursive: true });
     await fs.writeFile(outFile, html, "utf8");
