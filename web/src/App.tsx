@@ -1,119 +1,34 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ConnectError } from "@connectrpc/connect";
 import { mediaClient } from "./client";
 import { trackEvent } from "./analytics";
 import { LegalView, type LegalPage } from "./LegalPages";
-import { MediaKind, type GetStatsResponse, type MediaAsset, type ParseResponse, type PlatformInfo } from "./gen/mediakit/v1/media_pb";
+import {
+  detectInitialLang,
+  formatRelativeTime,
+  htmlLangCode,
+  I18N,
+  platformLabel,
+  saveLang,
+  type Lang
+} from "./i18n";
+import {
+  exportHistoryJSON,
+  HISTORY_STORAGE_KEY,
+  loadHistory,
+  saveHistory,
+  upsertHistory,
+  type HistoryItem
+} from "./history";
+import {
+  MediaKind,
+  type GetStatsResponse,
+  type MediaAsset,
+  type ParseResponse,
+  type PlatformInfo
+} from "./gen/mediakit/v1/media_pb";
 
-type Lang = "zh" | "en";
-
-interface HistoryItem {
-  url: string;
-  title: string;
-  platform: string;
-  ts: number;
-}
-
-const HISTORY_KEY = "mediakit_history_v1";
-
-const I18N = {
-  zh: {
-    eyebrow: "免费 · 免登录 · 无水印",
-    headline: "全平台高清视频与图集保存工具",
-    subtitle: "粘贴公开分享链接或口令文案，秒级解析原画视频、音频与高清图片，打开即用。",
-    placeholder: "粘贴 B站、抖音、小红书、快手、TikTok、X、Instagram 链接或分享文案...",
-    paste: "粘贴",
-    clear: "清空",
-    parse: "立即解析",
-    parsing: "解析中...",
-    download: "下载",
-    copy: "复制链接",
-    copied: "已复制",
-    preview: "在线预览",
-    hidePreview: "收起预览",
-    gallery: "高清图集",
-    openAll: "打开全部图片",
-    parts: "选集",
-    history: "最近解析",
-    clearHistory: "清空历史",
-    supported: "支持平台",
-    duration: "时长",
-    morePlatforms: "更多站点",
-    features: [
-      { title: "无水印原画", desc: "自动提取高清无水印视频、原声音乐与无损图集" },
-      { title: "即贴即下", desc: "支持直接粘贴 App 分享口令，无需注册登录或安装插件" },
-      { title: "多端通用", desc: "手机与电脑浏览器均可在线预览播放、一键保存" }
-    ],
-    faqTitle: "常见问题",
-    faqs: [
-      {
-        q: "支持哪些内容格式？",
-        a: "支持主流社交与短视频平台的公开视频（MP4）、背景音乐/音频（MP3/M4A）以及高清图文画廊，自动提取最高可用画质。"
-      },
-      {
-        q: "需要注册账号或安装浏览器插件吗？",
-        a: "完全不需要。直接把 App 里的分享口令或网页链接粘贴进输入框即可，手机和电脑浏览器都能直接使用。"
-      },
-      {
-        q: "为什么个别链接提示无法解析？",
-        a: "私密作品、仅粉丝可见内容或已被作者删除的作品无法公开解析；如果遇到短时网络波动，稍后重试即可。"
-      },
-      {
-        q: "下载的文件会保存在你们的服务器上吗？",
-        a: "不会。我们不存储任何用户下载的音视频文件，历史记录也只保存在您自己的浏览器本地，可随时清空。"
-      }
-    ],
-    footer: { privacy: "隐私政策", terms: "服务条款", dmca: "版权声明 (DMCA)" }
-  },
-  en: {
-    eyebrow: "Free · No Login · Watermark-Free",
-    headline: "Save HD Videos, Audio & Galleries",
-    subtitle: "Paste any publicly shared link or copy text to save original-quality media in seconds.",
-    placeholder: "Paste a link from Bilibili, Douyin, Xiaohongshu, TikTok, X, Instagram...",
-    paste: "Paste",
-    clear: "Clear",
-    parse: "Parse",
-    parsing: "Parsing...",
-    download: "Download",
-    copy: "Copy Link",
-    copied: "Copied",
-    preview: "Preview",
-    hidePreview: "Hide Preview",
-    gallery: "Image Gallery",
-    openAll: "Open All Images",
-    parts: "Parts",
-    history: "Recent",
-    clearHistory: "Clear",
-    supported: "Supported Platforms",
-    duration: "Duration",
-    morePlatforms: "More Sites",
-    features: [
-      { title: "Original Quality", desc: "Save watermark-free HD videos, audio tracks, and full galleries" },
-      { title: "Paste & Go", desc: "Works with raw URLs or share copy — no account or extension required" },
-      { title: "Every Device", desc: "Preview and download smoothly on desktop and mobile browsers" }
-    ],
-    faqTitle: "FAQ",
-    faqs: [
-      {
-        q: "What formats are supported?",
-        a: "Public videos (MP4), audio tracks (MP3/M4A), and full-resolution image galleries across major social platforms."
-      },
-      {
-        q: "Do I need an account or browser extension?",
-        a: "No. Paste the link or app share copy directly in your mobile or desktop browser."
-      },
-      {
-        q: "Why did a link fail to parse?",
-        a: "Private, login-only, or deleted posts cannot be accessed. For temporary network hiccups, simply try again."
-      },
-      {
-        q: "Do you store downloaded files on your servers?",
-        a: "Never. No media files are archived on our servers, and recent history stays strictly inside your own browser."
-      }
-    ],
-    footer: { privacy: "Privacy Policy", terms: "Terms", dmca: "DMCA" }
-  }
-} as const;
+const DEFAULT_VISIBLE_HISTORY = 8;
 
 function formatSize(bytes: bigint): string {
   const n = Number(bytes);
@@ -122,7 +37,7 @@ function formatSize(bytes: bigint): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatDuration(sec: bigint): string {
+function formatDuration(sec: bigint | number): string {
   const s = Number(sec);
   if (!s || s <= 0) return "";
   const m = Math.floor(s / 60);
@@ -136,17 +51,6 @@ function resolveHref(asset: MediaAsset): string {
     : asset.directUrl || asset.proxyUrl;
 }
 
-function loadHistory(): HistoryItem[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
-  } catch {
-    return [];
-  }
-}
-
 function detectLegalPage(pathname: string): LegalPage | null {
   const clean = pathname.replace(/\/+$/, "").toLowerCase();
   if (clean === "/privacy") return "privacy";
@@ -156,7 +60,7 @@ function detectLegalPage(pathname: string): LegalPage | null {
 }
 
 export function App() {
-  const [lang, setLang] = useState<Lang>("zh");
+  const [lang, setLang] = useState<Lang>(() => detectInitialLang());
   const [legalPage, setLegalPage] = useState<LegalPage | null>(() =>
     detectLegalPage(window.location.pathname)
   );
@@ -167,15 +71,36 @@ export function App() {
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
   const [stats, setStats] = useState<GetStatsResponse | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
+  const [historyFilter, setHistoryFilter] = useState<"all" | "pinned">("all");
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const t = I18N[lang];
 
+  function selectLang(next: Lang) {
+    setLang(next);
+    saveLang(next);
+  }
+
+  useEffect(() => {
+    document.documentElement.lang = htmlLangCode(lang);
+  }, [lang]);
+
   useEffect(() => {
     const onPop = () => setLegalPage(detectLegalPage(window.location.pathname));
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HISTORY_STORAGE_KEY) {
+        setHistory(loadHistory());
+      }
+    };
     window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   function navigateLegal(page: LegalPage | null) {
@@ -206,21 +131,20 @@ export function App() {
       const resp = await mediaClient.parse({ rawInput: trimmed });
       setResult(resp);
       trackEvent("parse_success", { platform: resp.platform, assets: resp.assets.length });
-      const nextHistory: HistoryItem[] = [
-        {
-          url: resp.normalizedUrl || trimmed,
-          title: resp.title || trimmed,
-          platform: resp.platform,
-          ts: Date.now()
-        },
-        ...history.filter((h) => h.url !== (resp.normalizedUrl || trimmed))
-      ].slice(0, 8);
+
+      const imageCount = resp.assets.filter((a) => a.mimeType.startsWith("image/")).length;
+      const isGallery = resp.kind === MediaKind.IMAGE_GALLERY || (imageCount > 0 && imageCount === resp.assets.length);
+      const nextHistory = upsertHistory(history, {
+        id: resp.normalizedUrl || trimmed,
+        rawUrl: trimmed,
+        title: resp.title || trimmed,
+        author: resp.author || "",
+        platform: resp.platform || "generic",
+        durationSeconds: Number(resp.durationSeconds || 0n),
+        assetCount: resp.assets.length,
+        isGallery
+      });
       setHistory(nextHistory);
-      try {
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(nextHistory));
-      } catch {
-        // ignore storage quota errors
-      }
     } catch (err) {
       let msg = err instanceof Error ? err.message : String(err);
       if (err instanceof ConnectError) {
@@ -261,6 +185,53 @@ export function App() {
     }
   }
 
+  function togglePin(id: string) {
+    const next = saveHistory(
+      history.map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item))
+    );
+    setHistory(next);
+  }
+
+  function deleteHistoryItem(id: string) {
+    const next = saveHistory(history.filter((item) => item.id !== id));
+    setHistory(next);
+  }
+
+  function clearAllHistory() {
+    if (!window.confirm(t.historyConfirmClear)) return;
+    setHistory([]);
+    setHistoryQuery("");
+    setHistoryFilter("all");
+    setHistoryExpanded(false);
+    try {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  const pinnedCount = useMemo(() => history.filter((h) => h.pinned).length, [history]);
+  const filteredHistory = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase();
+    return history.filter((item) => {
+      if (historyFilter === "pinned" && !item.pinned) return false;
+      if (!q) return true;
+      const pLabel = platformLabel(item.platform, lang).toLowerCase();
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.author.toLowerCase().includes(q) ||
+        item.platform.toLowerCase().includes(q) ||
+        pLabel.includes(q) ||
+        item.rawUrl.toLowerCase().includes(q)
+      );
+    });
+  }, [history, historyFilter, historyQuery, lang]);
+
+  const showAllHistory = historyExpanded || historyQuery.trim().length > 0 || historyFilter === "pinned";
+  const visibleHistory = showAllHistory
+    ? filteredHistory
+    : filteredHistory.slice(0, DEFAULT_VISIBLE_HISTORY);
+
   const imageAssets = result?.assets.filter((a) => a.mimeType.startsWith("image/")) ?? [];
   const mediaAssets = result?.assets.filter((a) => !a.mimeType.startsWith("image/")) ?? [];
   const primaryVideo = mediaAssets.find((a) => a.mimeType.startsWith("video/"));
@@ -273,291 +244,402 @@ export function App() {
           <span className="brand-dot" />
           <strong>MediaKit</strong>
         </button>
-        <button
-          type="button"
-          className="lang-btn"
-          onClick={() => setLang((l) => (l === "zh" ? "en" : "zh"))}
-        >
-          {lang === "zh" ? "EN" : "中文"}
-        </button>
+        <div className="lang-switch" role="group" aria-label="Language">
+          {(
+            [
+              ["zh", "中文"],
+              ["en", "EN"],
+              ["ja", "日本語"]
+            ] as const
+          ).map(([code, label]) => (
+            <button
+              key={code}
+              type="button"
+              className={lang === code ? "lang-opt active" : "lang-opt"}
+              onClick={() => selectLang(code)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </nav>
 
       {legalPage ? (
         <LegalView page={legalPage} lang={lang} onBack={() => navigateLegal(null)} />
       ) : (
         <>
-
-      <header className="hero">
-        <span className="eyebrow">{t.eyebrow}</span>
-        <h1>{t.headline}</h1>
-        <p>{t.subtitle}</p>
-        {stats && stats.totalParses > 0n && (
-          <p className="stats-line">
-            {lang === "zh"
-              ? `已累计完成 ${stats.totalParses.toLocaleString()} 次解析 · 今日 ${stats.todayParses.toLocaleString()} 次`
-              : `${stats.totalParses.toLocaleString()} parses served · ${stats.todayParses.toLocaleString()} today`}
-          </p>
-        )}
-      </header>
-
-      <form className="search-form" onSubmit={onSubmit}>
-        <div className="input-wrap">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={t.placeholder}
-            disabled={loading}
-          />
-          {input ? (
-            <button type="button" className="ghost-btn" onClick={() => setInput("")}>
-              {t.clear}
-            </button>
-          ) : (
-            <button type="button" className="ghost-btn" onClick={() => void onPaste()}>
-              {t.paste}
-            </button>
-          )}
-        </div>
-        <button className="primary-btn" type="submit" disabled={loading || !input.trim()}>
-          {loading ? t.parsing : t.parse}
-        </button>
-      </form>
-
-      {platforms.length > 0 && (
-        <div className="platform-bar" aria-label={t.supported}>
-          {platforms.map((p) => (
-            <span key={p.id} className="chip">
-              {p.id === "generic" ? t.morePlatforms : p.displayName}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {error && <div className="error-box">{error}</div>}
-
-      {result && (
-        <section className="card">
-          <div className="meta">
-            {result.coverUrl && (
-              <img className="cover" src={result.coverUrl} alt={result.title} />
+          <header className="hero">
+            <span className="eyebrow">{t.eyebrow}</span>
+            <h1>{t.headline}</h1>
+            <p>{t.subtitle}</p>
+            {stats && stats.totalParses > 0n && (
+              <p className="stats-line">
+                {t.statsLine(stats.totalParses.toLocaleString(), stats.todayParses.toLocaleString())}
+              </p>
             )}
-            <div className="info">
-              <div className="badges">
-                <span className="badge">{result.platform}</span>
-                {formatDuration(result.durationSeconds) && (
-                  <span className="badge muted">
-                    {t.duration} {formatDuration(result.durationSeconds)}
-                  </span>
-                )}
-              </div>
-              <h2>{result.title}</h2>
-              {result.author && <p className="author">{result.author}</p>}
-              {(primaryVideo || primaryAudio) && (
-                <button
-                  type="button"
-                  className="preview-toggle"
-                  onClick={() => setShowPreview((v) => !v)}
-                >
-                  {showPreview ? t.hidePreview : t.preview}
+          </header>
+
+          <form className="search-form" onSubmit={onSubmit}>
+            <div className="input-wrap">
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={t.placeholder}
+                disabled={loading}
+              />
+              {input ? (
+                <button type="button" className="ghost-btn" onClick={() => setInput("")}>
+                  {t.clear}
+                </button>
+              ) : (
+                <button type="button" className="ghost-btn" onClick={() => void onPaste()}>
+                  {t.paste}
                 </button>
               )}
             </div>
-          </div>
+            <button className="primary-btn" type="submit" disabled={loading || !input.trim()}>
+              {loading ? t.parsing : t.parse}
+            </button>
+          </form>
 
-          {showPreview && primaryVideo && (
-            <div className="player-wrap">
-              <video
-                className="video-player"
-                controls
-                poster={result.coverUrl || undefined}
-                src={resolveHref(primaryVideo)}
-              />
+          {platforms.length > 0 && (
+            <div className="platform-bar" aria-label={t.supported}>
+              {platforms.map((p) => (
+                <span key={p.id} className="chip">
+                  {platformLabel(p.id, lang, p.displayName)}
+                </span>
+              ))}
             </div>
           )}
 
-          {showPreview && !primaryVideo && primaryAudio && (
-            <div className="player-wrap">
-              <audio className="audio-player" controls src={resolveHref(primaryAudio)} />
-            </div>
-          )}
+          {error && <div className="error-box">{error}</div>}
 
-          {result.pages.length > 1 && (
-            <div className="parts-section">
-              <div className="parts-head">
-                <h3>
-                  {t.parts} ({result.pages.length})
-                </h3>
-              </div>
-              <div className="parts-list">
-                {result.pages.map((p) => {
-                  const active = p.index === result.activePage;
-                  return (
+          {result && (
+            <section className="card">
+              <div className="meta">
+                {result.coverUrl && (
+                  <img className="cover" src={result.coverUrl} alt={result.title} />
+                )}
+                <div className="info">
+                  <div className="badges">
+                    <span className="badge">{platformLabel(result.platform, lang)}</span>
+                    {formatDuration(result.durationSeconds) && (
+                      <span className="badge muted">
+                        {t.duration} {formatDuration(result.durationSeconds)}
+                      </span>
+                    )}
+                  </div>
+                  <h2>{result.title}</h2>
+                  {result.author && <p className="author">{result.author}</p>}
+                  {(primaryVideo || primaryAudio) && (
                     <button
-                      key={p.index}
                       type="button"
-                      className={active ? "part-chip active" : "part-chip"}
-                      disabled={loading || active}
-                      onClick={() => {
-                        setInput(p.url);
-                        void runParse(p.url);
-                      }}
+                      className="preview-toggle"
+                      onClick={() => setShowPreview((v) => !v)}
                     >
-                      <span className="part-index">P{p.index}</span>
-                      <span className="part-title">{p.title}</span>
-                      {formatDuration(p.durationSeconds) && (
-                        <small>{formatDuration(p.durationSeconds)}</small>
-                      )}
+                      {showPreview ? t.hidePreview : t.preview}
                     </button>
-                  );
-                })}
+                  )}
+                </div>
               </div>
-            </div>
-          )}
 
-          {mediaAssets.length > 0 && (
-            <div className="assets">
-              {mediaAssets.map((asset) => {
-                const href = resolveHref(asset);
-                return (
-                  <div key={asset.id} className="asset-card">
-                    <div className="asset-head">
-                      <strong>{asset.label || asset.extension.toUpperCase()}</strong>
-                      <small>
-                        {asset.extension.toUpperCase()}
-                        {formatSize(asset.sizeBytes) ? ` · ${formatSize(asset.sizeBytes)}` : ""}
-                      </small>
-                    </div>
-                    <div className="asset-actions">
-                      <a
-                        className="btn-dl"
-                        href={href}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={() =>
-                          trackEvent("download_click", {
-                            platform: result.platform,
-                            ext: asset.extension
-                          })
-                        }
-                      >
-                        {t.download}
-                      </a>
+              {showPreview && primaryVideo && (
+                <div className="player-wrap">
+                  <video
+                    className="video-player"
+                    controls
+                    poster={result.coverUrl || undefined}
+                    src={resolveHref(primaryVideo)}
+                  />
+                </div>
+              )}
+
+              {showPreview && !primaryVideo && primaryAudio && (
+                <div className="player-wrap">
+                  <audio className="audio-player" controls src={resolveHref(primaryAudio)} />
+                </div>
+              )}
+
+              {result.pages.length > 1 && (
+                <div className="parts-section">
+                  <div className="parts-head">
+                    <h3>
+                      {t.parts} ({result.pages.length})
+                    </h3>
+                  </div>
+                  <div className="parts-list">
+                    {result.pages.map((p) => {
+                      const active = p.index === result.activePage;
+                      return (
+                        <button
+                          key={p.index}
+                          type="button"
+                          className={active ? "part-chip active" : "part-chip"}
+                          disabled={loading || active}
+                          onClick={() => {
+                            setInput(p.url);
+                            void runParse(p.url);
+                          }}
+                        >
+                          <span className="part-index">P{p.index}</span>
+                          <span className="part-title">{p.title}</span>
+                          {formatDuration(p.durationSeconds) && (
+                            <small>{formatDuration(p.durationSeconds)}</small>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {mediaAssets.length > 0 && (
+                <div className="assets">
+                  {mediaAssets.map((asset) => {
+                    const href = resolveHref(asset);
+                    return (
+                      <div key={asset.id} className="asset-card">
+                        <div className="asset-head">
+                          <strong>{asset.label || asset.extension.toUpperCase()}</strong>
+                          <small>
+                            {asset.extension.toUpperCase()}
+                            {formatSize(asset.sizeBytes) ? ` · ${formatSize(asset.sizeBytes)}` : ""}
+                          </small>
+                        </div>
+                        <div className="asset-actions">
+                          <a
+                            className="btn-dl"
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() =>
+                              trackEvent("download_click", {
+                                platform: result.platform,
+                                ext: asset.extension
+                              })
+                            }
+                          >
+                            {t.download}
+                          </a>
+                          <button
+                            type="button"
+                            className="btn-copy"
+                            onClick={() => {
+                              trackEvent("copy_link", { platform: result.platform });
+                              void onCopy(asset.id, href);
+                            }}
+                          >
+                            {copiedId === asset.id ? t.copied : t.copy}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(result.kind === MediaKind.IMAGE_GALLERY || imageAssets.length > 0) && (
+                <div className="gallery-section">
+                  <div className="gallery-head">
+                    <h3>
+                      {t.gallery} ({imageAssets.length})
+                    </h3>
+                    {imageAssets.length > 1 && (
                       <button
                         type="button"
-                        className="btn-copy"
-                        onClick={() => {
-                          trackEvent("copy_link", { platform: result.platform });
-                          void onCopy(asset.id, href);
-                        }}
+                        className="ghost-btn"
+                        onClick={() =>
+                          imageAssets.forEach((img) => window.open(resolveHref(img), "_blank", "noopener"))
+                        }
                       >
-                        {copiedId === asset.id ? t.copied : t.copy}
+                        {t.openAll}
                       </button>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
+                  <div className="gallery-grid">
+                    {imageAssets.map((img) => {
+                      const href = resolveHref(img);
+                      return (
+                        <a
+                          key={img.id}
+                          className="gallery-item"
+                          href={href}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <img src={href} alt={img.label} loading="lazy" />
+                          <span>{img.label}</span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
           )}
 
-          {(result.kind === MediaKind.IMAGE_GALLERY || imageAssets.length > 0) && (
-            <div className="gallery-section">
-              <div className="gallery-head">
-                <h3>
-                  {t.gallery} ({imageAssets.length})
-                </h3>
-                {imageAssets.length > 1 && (
+          {history.length > 0 && (
+            <section className="history">
+              <div className="history-head">
+                <div>
+                  <h3>
+                    {t.historyTitle} <span className="history-count">({history.length})</span>
+                  </h3>
+                  <p className="history-note">{t.historyNote}</p>
+                </div>
+                <div className="history-toolbar">
                   <button
                     type="button"
                     className="ghost-btn"
-                    onClick={() =>
-                      imageAssets.forEach((img) => window.open(resolveHref(img), "_blank", "noopener"))
-                    }
+                    onClick={() => exportHistoryJSON(history)}
                   >
-                    {t.openAll}
+                    {t.historyExport}
                   </button>
+                  <button type="button" className="ghost-btn danger" onClick={clearAllHistory}>
+                    {t.historyClear}
+                  </button>
+                </div>
+              </div>
+
+              <div className="history-controls">
+                <div className="history-tabs" role="tablist">
+                  <button
+                    type="button"
+                    className={historyFilter === "all" ? "tab-btn active" : "tab-btn"}
+                    onClick={() => setHistoryFilter("all")}
+                  >
+                    {t.historyAll} ({history.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={historyFilter === "pinned" ? "tab-btn active" : "tab-btn"}
+                    onClick={() => setHistoryFilter("pinned")}
+                  >
+                    ★ {t.historyPinned} ({pinnedCount})
+                  </button>
+                </div>
+                {history.length > 4 && (
+                  <input
+                    type="search"
+                    className="history-search"
+                    value={historyQuery}
+                    onChange={(e) => setHistoryQuery(e.target.value)}
+                    placeholder={t.historySearch}
+                  />
                 )}
               </div>
-              <div className="gallery-grid">
-                {imageAssets.map((img) => {
-                  const href = resolveHref(img);
-                  return (
-                    <a
-                      key={img.id}
-                      className="gallery-item"
-                      href={href}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <img src={href} alt={img.label} loading="lazy" />
-                      <span>{img.label}</span>
-                    </a>
-                  );
-                })}
-              </div>
-            </div>
+
+              {visibleHistory.length === 0 ? (
+                <p className="history-empty">{t.historyEmptyFilter}</p>
+              ) : (
+                <div className="history-list">
+                  {visibleHistory.map((item) => {
+                    const dur = formatDuration(item.durationSeconds);
+                    const countLabel =
+                      item.assetCount > 0
+                        ? item.isGallery
+                          ? t.historyImagesCount(item.assetCount)
+                          : t.historyTracksCount(item.assetCount)
+                        : "";
+                    const copyKey = `hist:${item.id}`;
+                    return (
+                      <div
+                        key={item.id}
+                        className={item.pinned ? "history-row pinned" : "history-row"}
+                      >
+                        <button
+                          type="button"
+                          className="history-main"
+                          onClick={() => {
+                            setInput(item.rawUrl);
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                            void runParse(item.rawUrl);
+                          }}
+                        >
+                          <div className="history-row-top">
+                            <span className="badge">{platformLabel(item.platform, lang)}</span>
+                            <span className="history-title">{item.title}</span>
+                          </div>
+                          <div className="history-sub">
+                            {item.author && <span>{item.author}</span>}
+                            {dur && <span>{dur}</span>}
+                            {countLabel && <span>{countLabel}</span>}
+                            <span>{formatRelativeTime(item.ts, lang)}</span>
+                          </div>
+                        </button>
+                        <div className="history-actions">
+                          <button
+                            type="button"
+                            className={item.pinned ? "icon-btn active" : "icon-btn"}
+                            title={item.pinned ? t.historyUnpin : t.historyPin}
+                            onClick={() => togglePin(item.id)}
+                          >
+                            {item.pinned ? "★" : "☆"}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title={t.historyCopyUrl}
+                            onClick={() => void onCopy(copyKey, item.rawUrl)}
+                          >
+                            {copiedId === copyKey ? "✓" : "⧉"}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn danger"
+                            title={t.historyDelete}
+                            onClick={() => deleteHistoryItem(item.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!historyQuery.trim() &&
+                historyFilter === "all" &&
+                filteredHistory.length > DEFAULT_VISIBLE_HISTORY && (
+                  <button
+                    type="button"
+                    className="history-more-btn"
+                    onClick={() => setHistoryExpanded((v) => !v)}
+                  >
+                    {historyExpanded
+                      ? t.historyCollapse
+                      : t.historyShowAll(filteredHistory.length)}
+                  </button>
+                )}
+            </section>
           )}
-        </section>
-      )}
 
-      {!result && (
-        <>
-          <section className="features">
-            {t.features.map((f) => (
-              <div key={f.title} className="feature-card">
-                <h3>{f.title}</h3>
-                <p>{f.desc}</p>
-              </div>
-            ))}
-          </section>
+          {!result && (
+            <>
+              <section className="features">
+                {t.features.map((f) => (
+                  <div key={f.title} className="feature-card">
+                    <h3>{f.title}</h3>
+                    <p>{f.desc}</p>
+                  </div>
+                ))}
+              </section>
 
-          <section className="faq">
-            <h2>{t.faqTitle}</h2>
-            <div className="faq-list">
-              {t.faqs.map((item) => (
-                <details key={item.q} className="faq-item">
-                  <summary>{item.q}</summary>
-                  <p>{item.a}</p>
-                </details>
-              ))}
-            </div>
-          </section>
-        </>
-      )}
-
-      {history.length > 0 && (
-        <section className="history">
-          <div className="history-head">
-            <h3>{t.history}</h3>
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => {
-                setHistory([]);
-                localStorage.removeItem(HISTORY_KEY);
-              }}
-            >
-              {t.clearHistory}
-            </button>
-          </div>
-          <div className="history-list">
-            {history.map((item) => (
-              <button
-                key={item.url}
-                type="button"
-                className="history-item"
-                onClick={() => {
-                  setInput(item.url);
-                  void runParse(item.url);
-                }}
-              >
-                <span className="badge">{item.platform}</span>
-                <span className="history-title">{item.title}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+              <section className="faq">
+                <h2>{t.faqTitle}</h2>
+                <div className="faq-list">
+                  {t.faqs.map((item) => (
+                    <details key={item.q} className="faq-item">
+                      <summary>{item.q}</summary>
+                      <p>{item.a}</p>
+                    </details>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
         </>
       )}
 
