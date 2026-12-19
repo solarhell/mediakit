@@ -47,7 +47,7 @@ type Reconciler struct {
 
 func NewReconciler(targets []Target, interval time.Duration, logger *slog.Logger) *Reconciler {
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = 60 * time.Second
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -150,6 +150,20 @@ func (r *Reconciler) IsHealthy(name string) bool {
 		return true
 	}
 	return st.Healthy
+}
+
+// HasKitesurf reports whether a named remote node advertised Kitesurf rendering capability.
+func (r *Reconciler) HasKitesurf(name string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	st, ok := r.status[name]
+	if !ok {
+		return false
+	}
+	return st.Healthy && st.KitesurfAvailable
 }
 
 // Snapshot returns the current status of all tracked nodes in target order.

@@ -266,3 +266,118 @@ func TestPickBestBiliCDN(t *testing.T) {
 		t.Fatalf("expected upos mirror, got %s", got)
 	}
 }
+
+func TestParseBilibiliMultiPartPages(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		if strings.Contains(req.URL, "/x/web-interface/view") {
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body: []byte(`{"code":0,"data":{"bvid":"BV1multi1234","title":"合集课程","pic":"http://i0.hdslb.com/c.jpg","duration":60,"cid":101,"owner":{"name":"老师"},"pages":[{"cid":101,"page":1,"part":"第一讲","duration":60},{"cid":102,"page":2,"part":"第二讲","duration":90}]}}`),
+			}, nil
+		}
+		return &FetchResponse{
+			StatusCode: 200,
+			FinalURL:   req.URL,
+			Body:       []byte(`{"code":0,"data":{"quality":64,"durl":[{"url":"https://upos-sz-estgoss.bilivideo.com/p2.mp4","size":2048}]}}`),
+		}, nil
+	}}
+
+	got, err := Parse(context.Background(), "bilibili", "https://www.bilibili.com/video/BV1multi1234?p=2", fetcher)
+	if err != nil {
+		t.Fatalf("Parse bilibili multi-part failed: %v", err)
+	}
+	if got.Kind != mediakitv1.MediaKind_MEDIA_KIND_MULTI_PART || got.ActivePage != 2 || len(got.Pages) != 2 {
+		t.Fatalf("unexpected pages metadata: kind=%v active=%d pages=%+v", got.Kind, got.ActivePage, got.Pages)
+	}
+	if got.Pages[1].URL != "https://www.bilibili.com/video/BV1multi1234?p=2" || got.Pages[1].Title != "第二讲" {
+		t.Fatalf("unexpected page[1]: %+v", got.Pages[1])
+	}
+}
+
+func TestParseXiaohongshuMobileH5(t *testing.T) {
+	h5HTML := `<!doctype html><html><script>window.__INITIAL_STATE__={"noteData":{"data":{"noteData":{"noteId":"6b24f828000000001203a4a3","type":"normal","title":"特价行李箱求拼单","user":{"nickName":"EU小月半"},"imageList":[{"url":"http://sns-webpic-qc.xhscdn.com/a.jpg","infoList":[{"imageScene":"H5_DTL","url":"http://sns-webpic-qc.xhscdn.com/a_dtl.jpg"}],"livePhoto":true,"stream":{"h264":[{"masterUrl":"http://sns-video.xhscdn.com/live1.mp4","height":720}]}},{"url":"http://sns-webpic-qc.xhscdn.com/b.jpg"}]}}}}</script></html>`
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{StatusCode: 200, FinalURL: "https://www.xiaohongshu.com/discovery/item/6b24f828000000001203a4a3", Body: []byte(h5HTML)}, nil
+	}}
+
+	got, err := Parse(context.Background(), "xiaohongshu", "https://www.xiaohongshu.com/explore/6b24f828000000001203a4a3?xsec_token=demo", fetcher)
+	if err != nil {
+		t.Fatalf("Parse xhs h5 failed: %v", err)
+	}
+	if got.Title != "特价行李箱求拼单" || got.Author != "EU小月半" || len(got.Assets) != 3 {
+		t.Fatalf("unexpected xhs h5 result: title=%q author=%q assets=%+v", got.Title, got.Author, got.Assets)
+	}
+	if got.Assets[0].DirectURL != "https://sns-webpic-qc.xhscdn.com/a_dtl.jpg" || got.Assets[1].Extension != "mp4" {
+		t.Fatalf("unexpected xhs h5 assets: %+v", got.Assets)
+	}
+}
+
+func TestParseTelegramVideoAndPhotos(t *testing.T) {
+	videoHTML := `<div class="tgme_widget_message"><a class="tgme_widget_message_owner_name"><span>DemoChan</span></a><div class="tgme_widget_message_text">Hello TG Video</div><i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn4.telesco.pe/thumb.jpg')"></i><video src="https://cdn4.telesco.pe/clip.mp4"></video><time class="message_video_duration">1:25</time></div>`
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{StatusCode: 200, FinalURL: req.URL, Body: []byte(videoHTML)}, nil
+	}}
+	got, err := Parse(context.Background(), "telegram", "https://t.me/demochan/42", fetcher)
+	if err != nil {
+		t.Fatalf("Parse telegram video failed: %v", err)
+	}
+	if got.Author != "DemoChan" || got.DurationSeconds != 85 || len(got.Assets) != 1 || got.Assets[0].DirectURL != "https://cdn4.telesco.pe/clip.mp4" {
+		t.Fatalf("unexpected telegram video: %+v", got)
+	}
+
+	photoHTML := `<div class="tgme_widget_message"><a class="tgme_widget_message_owner_name"><span>PhotoChan</span></a><a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/p1.jpg')"></a><a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telesco.pe/p2.jpg')"></a></div>`
+	photoFetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{StatusCode: 200, FinalURL: req.URL, Body: []byte(photoHTML)}, nil
+	}}
+	gotPhoto, err := Parse(context.Background(), "telegram", "https://t.me/s/photochan/99", photoFetcher)
+	if err != nil {
+		t.Fatalf("Parse telegram photos failed: %v", err)
+	}
+	if gotPhoto.Kind != mediakitv1.MediaKind_MEDIA_KIND_IMAGE_GALLERY || len(gotPhoto.Assets) != 2 {
+		t.Fatalf("unexpected telegram photos: %+v", gotPhoto)
+	}
+}
+
+func TestParseThreadsVideo(t *testing.T) {
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		if strings.HasSuffix(req.URL, "/embed") {
+			return &FetchResponse{
+				StatusCode: 200,
+				FinalURL:   req.URL,
+				Body:       []byte(`<div class="NameContainer"><span>alice</span></div><span class="BodyTextContainer">Threads clip</span></span><div class="SoloMediaContainer"><source src="https://scontent.cdninstagram.com/v.mp4" type="video/mp4"/></div><div class="FooterContainer"></div>`),
+			}, nil
+		}
+		return &FetchResponse{
+			StatusCode: 200,
+			FinalURL:   req.URL,
+			Body:       []byte(`<html><head><meta property="og:image" content="https://scontent.cdninstagram.com/cover.jpg"/></head></html>`),
+		}, nil
+	}}
+
+	got, err := Parse(context.Background(), "threads", "https://www.threads.net/@alice/post/ABC123", fetcher)
+	if err != nil {
+		t.Fatalf("Parse threads failed: %v", err)
+	}
+	if got.Author != "alice" || got.Title != "Threads clip" || len(got.Assets) != 1 || got.Assets[0].DirectURL != "https://scontent.cdninstagram.com/v.mp4" {
+		t.Fatalf("unexpected threads result: %+v", got)
+	}
+}
+
+func TestParseKuaishouInitState(t *testing.T) {
+	ksHTML := `<html><script>window.INIT_STATE = {"visionVideoDetail":{"photo":{"caption":"快手测试视频","duration":12500,"coverUrls":[{"url":"http://tx2.a.kwimgs.com/c.jpg"}],"mainMvUrls":[{"url":"http://v2.kwaicdn.com/hd.mp4"}],"soundTrack":{"audioUrls":[{"url":"http://a2.kwaicdn.com/bgm.mp3"}]}}}};</script></html>`
+	fetcher := stubFetcher{handler: func(req FetchRequest) (*FetchResponse, error) {
+		return &FetchResponse{StatusCode: 200, FinalURL: "https://www.kuaishou.com/short-video/3xtest", Body: []byte(ksHTML)}, nil
+	}}
+
+	got, err := Parse(context.Background(), "kuaishou", "https://v.kuaishou.com/abc123", fetcher)
+	if err != nil {
+		t.Fatalf("Parse kuaishou failed: %v", err)
+	}
+	if got.Title != "快手测试视频" || got.DurationSeconds != 13 || len(got.Assets) != 2 {
+		t.Fatalf("unexpected kuaishou result: %+v", got)
+	}
+	if got.Assets[0].DirectURL != "https://v2.kwaicdn.com/hd.mp4" || got.Assets[1].Extension != "mp3" {
+		t.Fatalf("unexpected kuaishou assets: %+v", got.Assets)
+	}
+}

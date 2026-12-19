@@ -42,6 +42,17 @@ message ParseResponse {
   repeated MediaAsset assets = 8;
   // Diagnostic label showing which resolver succeeded (e.g. "yt_dlp:local", "kitesurf:cf").
   string resolved_by = 9;
+  // Multi-part / episode entries when the media contains selectable parts (e.g. Bilibili P1..Pn).
+  repeated MediaPage pages = 10;
+  // 1-based active part index matching pages[].index (0 if single-part).
+  int32 active_page = 11;
+}
+
+message MediaPage {
+  int32 index = 1;
+  string title = 2;
+  int64 duration_seconds = 3;
+  string url = 4;
 }
 
 enum MediaKind {

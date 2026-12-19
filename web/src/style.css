@@ -264,6 +264,71 @@ body {
   gap: 12px;
 }
 
+.parts-section {
+  margin-top: 18px;
+}
+
+.parts-head h3 {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  color: #c9d1d9;
+}
+
+.parts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.part-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #30363d;
+  background: #0d1117;
+  color: #c9d1d9;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.part-chip:hover:not(:disabled) {
+  border-color: #58a6ff;
+}
+
+.part-chip.active {
+  border-color: #238636;
+  background: rgba(35, 134, 54, 0.18);
+  color: #fff;
+  cursor: default;
+}
+
+.part-index {
+  font-weight: 600;
+  color: #58a6ff;
+  flex-shrink: 0;
+}
+
+.part-chip.active .part-index {
+  color: #3fb950;
+}
+
+.part-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-chip small {
+  color: #8b949e;
+  flex-shrink: 0;
+}
+
 .asset-card {
   padding: 14px;
   border-radius: 12px;

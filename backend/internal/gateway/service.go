@@ -39,6 +39,7 @@ type Config struct {
 	LocalNode     mediakitv1connect.NodeServiceHandler // Optional in-process node for -mode=all
 	LocalNodeID   string                               // Identifier for LocalNode (e.g. "wolo-jakarta")
 	LocalRegion   string                               // Region tag for LocalNode (e.g. "overseas")
+	LocalKitesurf bool                                 // Whether LocalNode has Kitesurf configured
 	HealthChecker NodeHealthChecker                    // Optional controller reconciler
 	Store         *store.Store                         // Optional SQLite permanent metadata & stats store
 	CacheCapacity int                                  // Max cached parse entries (default 2048)
@@ -418,6 +419,16 @@ func (s *Service) buildNativeResponse(media *parsers.ParsedMedia, resolvedBy str
 		})
 	}
 
+	pages := make([]*mediakitv1.MediaPage, 0, len(media.Pages))
+	for _, p := range media.Pages {
+		pages = append(pages, &mediakitv1.MediaPage{
+			Index:           p.Index,
+			Title:           p.Title,
+			DurationSeconds: p.DurationSeconds,
+			Url:             p.URL,
+		})
+	}
+
 	resp := connect.NewResponse(&mediakitv1.ParseResponse{
 		Platform:        media.Platform,
 		NormalizedUrl:   media.NormalizedURL,
@@ -428,6 +439,8 @@ func (s *Service) buildNativeResponse(media *parsers.ParsedMedia, resolvedBy str
 		Kind:            media.Kind,
 		Assets:          assets,
 		ResolvedBy:      resolvedBy,
+		Pages:           pages,
+		ActivePage:      media.ActivePage,
 	})
 	resp.Header().Set("Cache-Control", "public, s-maxage=600, stale-while-revalidate=3600")
 	return resp
@@ -485,20 +498,34 @@ func (f localNodeFetcher) Fetch(ctx context.Context, req parsers.FetchRequest) (
 	}, nil
 }
 
+type kitesurfCapabilityChecker interface {
+	HasKitesurf(name string) bool
+}
+
 func (s *Service) parseRenderedWithFallback(
 	ctx context.Context,
 	spec platform.Spec,
 	targetURL string,
 ) (*parsers.ParsedMedia, string, error) {
-	if spec.ID != "xiaohongshu" && spec.ID != "douyin" {
+	if spec.ID != "xiaohongshu" && spec.ID != "douyin" && spec.ID != "kuaishou" {
 		return nil, "", parsers.ErrNoNativeParser
 	}
 	candidates := s.planCandidates(spec.DefaultRegion)
+	ksChecker, hasKSChecker := s.cfg.HealthChecker.(kitesurfCapabilityChecker)
 	for _, c := range candidates {
-		breakerKey := "render:" + c.name
-		if !c.isLocal && (s.breaker.IsOpen(breakerKey) || !s.isNodeHealthy(c.name)) {
-			continue
+		if c.isLocal {
+			if !s.cfg.LocalKitesurf {
+				continue
+			}
+		} else {
+			if !s.isNodeHealthy(c.name) || s.breaker.IsOpen("render:"+c.name) {
+				continue
+			}
+			if hasKSChecker && !ksChecker.HasKitesurf(c.name) {
+				continue
+			}
 		}
+		breakerKey := "render:" + c.name
 		var (
 			res *connect.Response[mediakitv1.RenderPageResponse]
 			err error
